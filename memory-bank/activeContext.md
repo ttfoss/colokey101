@@ -1,15 +1,22 @@
 # Aktif Bağlam (Active Context)
 
 ## Mevcut Aşama
-**Aşama 3 kapatıldı.** Aşama 4'e geçmek için hazır (`xdo` bekleniyor).
+**Aşama 4 kapatıldı.** Aşama 5'e geçmek için hazır (`xdo` bekleniyor).
 
-## Aşama 3 Son Kapanış Özeti
-- **Yalnızca 101 Okey (`duz-okey-son` etiketi ve commit `f8d153a`):** Düz Okey motoru, botu, testleri, ayarları, mod seçimi, `"Bitir"` alanı ve yalnızca Düz Okey'in kullandığı çekirdek yardımcılar silindi. `RuleConfig` ve `MatchRecord` yalnızca 101'e göre sadeleştirildi (`mode: "101"`).
-- **Yandan Alınan Taş Cezası (10× / 20×) ve Bot Stratejisi (commit `62055a4`):**
-  - Ceza sıradaki oyuncunun turu bitince kesinleşir (tek taş = tek ceza): ilk kez açışta veya masaya işlemede `sayı × 10`, çift açışında `sayı × 20`, alınmayan/geri bırakılan işlek taşta sabit `discardIslekPenalty`, sıradaki oynamadan el biterse işlek taş cezası hemen yazılır. Bitiş taşı ceza almaz; gerçek okey atma cezası aynen kalır; sahte okeyde yerine geçtiği taşın sayısı kullanılır.
-  - `discardTenFoldPenaltyEnabled` ayardan açılıp kapatılabilir (standart açık); el sonu dökümünde nedeni ve hesabı görünür (`"Attığın 7 ile açıldı: 7 x 10 = 70"`). Botlar taş atarken bunu hesaba katar.
-- **Ayar Ekranı Son Düzenlemesi:** İlk seri/çift açış barajları ayar ekranından kaldırıldı (standart `101` / `5` sabit); tüm sayısal ayarlar elle sayı girişi olmadan `−` / `+` düğmeli adımlayıcıya dönüştürüldü.
-- **Doğrulama:** **6 test dosyasında 61 test yeşil** (200 ellik 101 bot testi ve sürükleme izolasyonu testi dahil), `tsc --noEmit` ve `vite build` hatasız.
+## Aşama 4 Kapanış Özeti
+- **Eşler Arası Ağ ve Arka Plan Yürütücüsü (`src/net/`):**
+  - PeerJS tam eşler arası ağ (`PeerJsMeshTransport`) ve sabit 8 slotlu (`s0..s7`) sunucusuz oda keşfi kuruldu; odayı kuran düşse bile oda linki çalışmaya devam eder, glare koruması yanlış kopma üretmez.
+  - Yetkili host olmadan arka plan yürütücüsü (`RoomNode`) hamleleri doğrular, sıralar ve botları 1–2 sn gecikmeyle oynatır; arayüzde yürütücü belirtisi veya ayrıcalığı yoktur.
+  - Her hamle sonrası tam durum sürüm numarası ve senkron SHA-256 özetiyle tüm bağlı cihazlara kopyalanıp yerelde saklanır; bağlı başka cihaz varsa en az 1 diğer cihaz onaylayınca (ACK) kesinleşir.
+  - Yürütücü düşerse giriş sırasındaki ilk bağlı masaüstü, yoksa ilk bağlı telefon devralır; epoch + deterministik öncelik ile çift yürütücü (split-brain) engellenir.
+  - Özeti tutmayan veya 106 taş sayımı bozuk kopyalar yok sayılıp sağlam cihazdan yenilenir; aynı sürümde çoğunluk, eşitlikte yürütücü kopyası geçerli sayılır; hiç sağlam kopya yoksa `redealOkey101CurrentHand` ile el önceki ellerin puanlarıyla yeniden dağıtılır.
+  - Ekran kilidi/uygulama değişimi (`visibilitychange`/`pagehide`) ve kopmalarda oyun anında durur; 60 sn sonra `"Botla devam"` çoğunluk oylaması açılır; mola (2+ insan veya tek insanda 1 istek, 1 dk, erken bitirme, tekrarlanabilir) ve koltuk devralma (çoğunluk onayı, (a) puanı devral / (b) devralma, baştan bot koltuğu istatistik dışı, `"Masa dolu"`) eklendi.
+- **Profil, IndexedDB Maç Kaydı ve P2P Senkronizasyon (`src/storage/`, `src/net/matchSync.ts`):**
+  - İlk girişte ad seçimi ve kalıcı `playerId`, profil dışa/içe aktarımı, `IndexedDbMatchStore` (`mode: "101"`, `matchId` tekilliği), tam JSON yedek alma/yükleme ve eşler bağlanınca çiftsiz P2P maç kaydı birleştirme eklendi.
+- **Arayüz Entegrasyonu (`src/ui/`):**
+  - Masa, ıstaka, köşe taşları, per alanları ve per paneli aktif koltuk (`mySeat`) perspektifine göre döndürüldü; başkasının hamlesinde ıstaka DOM izolasyonu korundu.
+  - Çok oyunculu oda lobisi, link kopyalama, küçük `"Oylamalar"` düğmesi/penceresi, kompakt duraklatma/mola şeridi ve koltuk devralma ekranı kırmızı/yeşil kullanmadan eklendi.
+- **Doğrulama:** **9 test dosyasında 78 test yeşil** (Madde 21a zorunlu dayanıklılık testleri, `fake-indexeddb` ve P2P senkronizasyon testleri dahil), `tsc --noEmit` ve `vite build` hatasız.
 
 ## Sonraki Adım
-`xdo` ile **Aşama 4** (101 Okey PeerJS eşler arası ağ + arka plan yürütücüsü + sürüm/özet kopyalama + kopma/devir/mola/oylama + IndexedDB `mode: "101"` maç kaydı ve P2P senkronizasyon) başlatılacak.
+`xdo` ile **Aşama 5** (101 Okey leaderboard — bireysel + takım + `"Botlara karşı"` sekmesi, karşılaşma ekranı ve maç maç net puan grafiği) başlatılacak.

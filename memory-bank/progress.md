@@ -4,14 +4,13 @@
 - [x] **Aşama 1:** Ortak taş mantığı + `RuleConfig` + maç sonucu tipi, testleriyle
 - [x] **Aşama 2:** 101 Okey kuralları ve puanlama, testleriyle
 - [x] **Aşama 3:** 101 Okey arayüz + ayar ekranı + botlar (tek cihazda 1 insan + 3 bot) + oynanış/kural düzeltmeleri, testleriyle
-- [ ] **Aşama 4:** 101 Okey çok oyunculu bağlantı (PeerJS eşler arası ağ + yürütücü + kopyalama) + maç kaydı (`mode: "101"`, IndexedDB & senkronizasyon)
+- [x] **Aşama 4:** 101 Okey çok oyunculu bağlantı (PeerJS eşler arası ağ + yürütücü + kopyalama) + maç kaydı (`mode: "101"`, IndexedDB & senkronizasyon)
 - [ ] **Aşama 5:** 101 Okey leaderboard (bireysel + takım + `"Botlara karşı"` sekmesi), karşılaşma ekranı ve net puan grafiği
 
 ## Tamamlananlar
-- Düz Okey modu tamamen kaldırıldı (öncesi `duz-okey-son` git etiketiyle saklandı, ayrı commit `f8d153a`); proje yalnızca 101 Okey odaklı sadeleştirildi (`mode: "101"`).
-- Yandan alınan taş cezası (10× / 20×, tur sonunda kesinleşme, sahte okey değeri, ayar anahtarı, el sonu döküm hesabı ve bot risk stratejisi) eklendi.
-- Ayar ekranında ilk açış barajı alanları kaldırıldı ve tüm sayısal alanlar `−` / `+` düğmeli biçime alındı.
-- **Aşama 1–3 kapatıldı;** **6 test dosyasında 61 test** (200 ellik 101 bot testi dahil) yeşil, `tsc --noEmit` ve `vite build` hatasız.
+- PeerJS tam eşler arası ağ, arka plan yürütücüsü + devir, SHA-256 + 106 taş bütünlük doğrulaması, 1 eş onaylı (ACK) kopyalama, split-brain koruması ve bozuk kopya kurtarma (tümü bozuksa önceki puanlarla el yeniden dağıtma) tamamlandı.
+- Kopma duraklatması (ekran kilidi/uygulama değişimi dahil), 60 sn sonra `"Botla devam"` çoğunluk oylaması, mola, koltuk devralma ((a)/(b) puan seçimi, eşli takım kredisi, baştan bot koltuğu istatistik dışı, `"Masa dolu"`), kalıcı profil (`playerId`), `IndexedDbMatchStore` (`mode: "101"`), JSON yedek ve P2P maç kaydı senkronizasyonu tamamlandı.
+- **Aşama 1–4 kapatıldı;** **9 test dosyasında 78 test** (Madde 21a zorunlu dayanıklılık testleri, 200 ellik bot testi ve sürükleme izolasyonu dahil) yeşil, `tsc --noEmit` ve `vite build` hatasız.
 
 ## Bilinen Sorunlar / Notlar
 - Node.js v22.14.0 kullanıcı dizinine (`~/.local/node/bin`) kuruldu.

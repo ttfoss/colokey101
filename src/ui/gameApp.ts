@@ -1,14 +1,15 @@
-import {
-  chooseOkey101BotAction,
-  extractOkey101BotView,
-} from '../ai';
-import {
-  RuleConfig,
-  isStandardRuleConfig,
-} from '../config/ruleConfig';
+import { chooseOkey101BotAction, extractOkey101BotView } from '../ai';
+import { RuleConfig, isStandardRuleConfig } from '../config/ruleConfig';
 import { OkeySpec, Tile } from '../core/types';
-import { SEATS, SeatIndex, TEAM_SEAT_PAIRS } from '../match/types';
+import { buildMatchRecord } from '../match/scoring';
 import {
+  MatchParticipantInput,
+  SEATS,
+  SeatIndex,
+  TEAM_SEAT_PAIRS,
+} from '../match/types';
+import {
+  Okey101Action,
   Okey101MatchState,
   PlayerOpenStatus,
   TableMeld,
@@ -21,6 +22,27 @@ import {
   tryLayoffTilesToMeld,
   tryTakeOkeyFromMeld,
 } from '../modes/okey-101';
+import {
+  PeerJsMeshTransport,
+  RoomNode,
+  RoomState,
+  TakeoverCreditMode,
+  generateRoomCode,
+  normalizeRoomCode,
+} from '../net';
+import {
+  LocalRoomSnapshotStore,
+  MatchRecordRepository,
+  PlayerProfile,
+  createDefaultMatchStore,
+  ensurePlayerProfile,
+  exportFullBackupJson,
+  parseFullBackupJson,
+  parsePlayerProfileJson,
+  savePlayerProfile,
+  serializePlayerProfile,
+  updatePlayerDisplayName,
+} from '../storage';
 import { installBackGuard } from './backGuard';
 import { renderLobbyView } from './lobbyView';
 import {
@@ -59,17 +81,34 @@ const DICE_SVG = `
   </svg>
 `;
 
-type ActiveModal = null | 'open' | 'scores' | 'settings' | 'confirm-exit';
+type ActiveModal =
+  | null
+  | 'open'
+  | 'scores'
+  | 'settings'
+  | 'confirm-exit'
+  | 'profile'
+  | 'first-name';
 
 interface AmbiguousLayoffState {
   readonly meldId: number;
   readonly tileId: number;
 }
 
+function downloadJsonFile(filename: string, json: string): void {
+  const blob = new Blob([json], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
 export function mountOkeyApp(mountTarget: HTMLElement): () => void {
   const stageCtrl: StageController = createFixedStage(mountTarget);
 
-  // Ayrılmış sahne katmanları: bot hamleleri ıstaka DOM'unu ve sürükleme katmanını asla bozmaz
+  // Ayrılmış sahne katmanları: başkalarının hamleleri ıstaka DOM'unu ve sürükleme katmanını asla bozmaz
   const tableLayer = document.createElement('div');
   tableLayer.className = 'stage-table-layer';
   const rackLayer = document.createElement('div');
@@ -80,10 +119,55 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
   dragLayer.className = 'stage-drag-layer';
   let mountedScreenMode: 'none' | 'lobby' | 'game' = 'none';
 
+  const urlParams = new URLSearchParams(window.location.search);
+  const quickStartParam = urlParams.get('start') === '1';
+  const initialRoomParam = normalizeRoomCode(urlParams.get('room') ?? '');
+
   let prefs: UiPreferences = loadUiPreferences();
+  let profile: PlayerProfile = ensurePlayerProfile({
+    defaultName: prefs.playerName,
+    markChosen: quickStartParam,
+  });
+  if (prefs.playerName !== profile.displayName) {
+    prefs = { ...prefs, playerName: profile.displayName };
+    saveUiPreferences(prefs);
+  }
+
   let config: RuleConfig = loadLastRuleConfig();
+  const matchStore: MatchRecordRepository = createDefaultMatchStore();
+  const snapshotStore = new LocalRoomSnapshotStore();
+  let savedMatchCount = 0;
+
+  const refreshMatchCount = (): void => {
+    void matchStore
+      .countMatches()
+      .then((cnt) => {
+        if (cnt !== savedMatchCount) {
+          savedMatchCount = cnt;
+          if (screen === 'lobby' || activeModal === 'profile') {
+            render();
+          }
+        }
+      })
+      .catch(() => {
+        // Sessizce yoksay
+      });
+  };
+  refreshMatchCount();
+
+  // Tek cihaz vs çok oyunculu durum
   let screen: 'lobby' | 'game' = 'lobby';
-  let match: Okey101MatchState | null = null;
+  let soloMatch: Okey101MatchState | null = null;
+  let savedSoloMatchIds = new Set<string>();
+
+  let roomNode: RoomNode | null = null;
+  let roomUnsub: (() => void) | null = null;
+  let roomSyncUnsub: (() => void) | null = null;
+  let connectingRoomCode: string | null = null;
+  let lastMpHandNumber: number | null = null;
+  let lastMpHandSignature = '';
+  let lastMpRoomNotice: string | null = null;
+  let pauseCountdownTimer: number | null = null;
 
   // Istaka durumu (yerel; başkasının hamlesi bozmaz, başarısız açışta/geri bırakmada korunur)
   let rackSlots: RackSlots = createEmptyRackSlots();
@@ -92,13 +176,15 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
 
   // Katmanlar (geri tuşu yalnızca en üsttekini kapatır)
   let menuOpen = false;
+  let votesOpen = false;
   let meldPanelSeat: SeatIndex | null = null;
-  let activeModal: ActiveModal = null;
+  let activeModal: ActiveModal =
+    !profile.nameChosen && !quickStartParam ? 'first-name' : null;
   let openModalMode: 'melds' | 'pairs' = 'melds';
   let uncheckedOpenIds = new Set<string>();
   let ambiguousLayoff: AmbiguousLayoffState | null = null;
 
-  // Bildirim & Bot zamanlayıcı
+  // Bildirim & Solo Bot zamanlayıcı
   let noticeMessage: string | null = null;
   let noticeTimer: number | null = null;
   let botTimer: number | null = null;
@@ -120,8 +206,54 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
     hoverPanelPairSeat: SeatIndex | null;
   } | null = null;
 
+  // --- AKTİF MAÇ & PERSPEKTİF YARDIMCILARI ---
+  const isMultiplayer = (): boolean => roomNode !== null;
+
+  const getRoomState = (): RoomState | null => roomNode?.getState() ?? null;
+
+  const getActiveMatch = (): Okey101MatchState | null => {
+    if (roomNode) return roomNode.getState()?.match ?? null;
+    return soloMatch;
+  };
+
+  const getActiveConfig = (): RuleConfig => {
+    const rs = getRoomState();
+    return rs ? rs.config : config;
+  };
+
+  const getMySeat = (): SeatIndex => {
+    if (roomNode) {
+      return roomNode.getMySeat() ?? 0;
+    }
+    return 0;
+  };
+
+  const getPerspectiveSeats = (): {
+    readonly bottom: SeatIndex;
+    readonly right: SeatIndex;
+    readonly top: SeatIndex;
+    readonly left: SeatIndex;
+  } => {
+    const bottom = getMySeat();
+    return {
+      bottom,
+      right: ((bottom + 1) % 4) as SeatIndex,
+      top: ((bottom + 2) % 4) as SeatIndex,
+      left: ((bottom + 3) % 4) as SeatIndex,
+    };
+  };
+
+  const isGamePaused = (): boolean => {
+    const rs = getRoomState();
+    return rs !== null && rs.phase === 'paused';
+  };
+
   const getSeatName = (seat: SeatIndex): string => {
-    if (seat === 0) return prefs.playerName || 'Sen';
+    const rs = getRoomState();
+    if (rs) {
+      return rs.seats[seat].activeDisplayName;
+    }
+    if (seat === 0) return profile.displayName || 'Sen';
     return `Bot ${seat}`;
   };
 
@@ -133,7 +265,7 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
       noticeMessage = null;
       noticeTimer = null;
       renderNotice();
-    }, 3200);
+    }, 3400);
   };
 
   const clearBotTimer = (): void => {
@@ -143,9 +275,33 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
     }
   };
 
+  const clearPauseCountdownTimer = (): void => {
+    if (pauseCountdownTimer !== null) {
+      window.clearInterval(pauseCountdownTimer);
+      pauseCountdownTimer = null;
+    }
+  };
+
+  const syncPauseCountdownTimer = (): void => {
+    const rs = getRoomState();
+    const shouldTick = screen === 'game' && rs !== null && rs.phase === 'paused';
+    if (shouldTick && pauseCountdownTimer === null) {
+      pauseCountdownTimer = window.setInterval(() => {
+        if (screen === 'game' && isGamePaused()) {
+          renderTableAndOverlaysOnly();
+        } else {
+          clearPauseCountdownTimer();
+        }
+      }, 1000);
+    } else if (!shouldTick) {
+      clearPauseCountdownTimer();
+    }
+  };
+
   const getHumanHand = (): readonly Tile[] => {
-    if (!match) return [];
-    return match.hand.hands[0];
+    const m = getActiveMatch();
+    if (!m) return [];
+    return m.hand.hands[getMySeat()];
   };
 
   const getHumanTileMap = (): Map<number, Tile> => {
@@ -155,8 +311,9 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
   };
 
   const getCurrentOkeySpec = (): OkeySpec | null => {
-    if (!match) return null;
-    return match.hand.okeySpec;
+    const m = getActiveMatch();
+    if (!m) return null;
+    return m.hand.okeySpec;
   };
 
   const syncRackAfterStateChange = (resetArrangement = false): void => {
@@ -199,17 +356,19 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
   };
 
   const checkTurnChime = (): void => {
-    if (!match) return;
-    const h = match.hand;
+    const m = getActiveMatch();
+    if (!m || isGamePaused()) return;
+    const h = m.hand;
+    const mySeat = getMySeat();
     if (h.phase === 'hand_over' || h.phase === 'match_over') return;
     const key = `${h.handNumber}:${h.currentSeat}:${h.phase}`;
     if (key !== lastNotifiedTurnKey) {
       lastNotifiedTurnKey = key;
       if (
-        h.currentSeat === 0 &&
+        h.currentSeat === mySeat &&
         (h.phase === 'waiting_draw' ||
           (h.handNumber >= 1 &&
-            h.startingSeat === 0 &&
+            h.startingSeat === mySeat &&
             h.phase === 'playing'))
       ) {
         playTurnChime(prefs.soundEnabled);
@@ -217,10 +376,231 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
     }
   };
 
-  const scheduleBotIfNeeded = (): void => {
+  // --- URL YÖNETİMİ (ODA LİNKİ BACKGUARD İLE UYUMLU) ---
+  const setRoomCodeInUrl = (roomCode: string | null): void => {
+    try {
+      const url = new URL(window.location.href);
+      if (roomCode) {
+        url.searchParams.set('room', roomCode);
+        url.searchParams.delete('start');
+      } else {
+        url.searchParams.delete('room');
+      }
+      window.history.replaceState(
+        window.history.state,
+        '',
+        `${url.pathname}${url.search}${url.hash}`,
+      );
+    } catch {
+      // Kısıtlı test ortamında sessizce yoksay
+    }
+  };
+
+  // --- ÇOK OYUNCULU ODA YAŞAM DÖNGÜSÜ ---
+  const teardownRoom = (notifyLeave = false): void => {
+    clearPauseCountdownTimer();
+    if (roomNode && notifyLeave) {
+      void roomNode.submitCommand({ type: 'leave_room' });
+    }
+    if (roomUnsub) {
+      roomUnsub();
+      roomUnsub = null;
+    }
+    if (roomSyncUnsub) {
+      roomSyncUnsub();
+      roomSyncUnsub = null;
+    }
+    if (roomNode) {
+      roomNode.destroy();
+      roomNode = null;
+    }
+    connectingRoomCode = null;
+    lastMpHandNumber = null;
+    lastMpHandSignature = '';
+    lastMpRoomNotice = null;
+    votesOpen = false;
+    setRoomCodeInUrl(null);
+  };
+
+  const handleRoomStateUpdated = (): void => {
+    if (!roomNode) return;
+    const rs = roomNode.getState();
+    if (!rs) {
+      render();
+      return;
+    }
+
+    if (rs.lastNotice && rs.lastNotice !== lastMpRoomNotice) {
+      lastMpRoomNotice = rs.lastNotice;
+      showNotice(rs.lastNotice);
+    }
+
+    const mySeat = roomNode.getMySeat();
+    const shouldShowGame =
+      mySeat !== null &&
+      rs.match !== null &&
+      (rs.phase === 'playing' || rs.phase === 'paused' || rs.phase === 'finished');
+
+    if (!shouldShowGame) {
+      if (screen !== 'lobby') {
+        cancelActiveDrag();
+        screen = 'lobby';
+        meldPanelSeat = null;
+        ambiguousLayoff = null;
+        votesOpen = false;
+      }
+      syncPauseCountdownTimer();
+      render();
+      return;
+    }
+
+    const m = rs.match!;
+    const hand = m.hand.hands[mySeat];
+    const handSig = `${m.hand.handNumber}:${hand.map((t) => t.id).sort((a, b) => a - b).join(',')}`;
+    const wasLobby = screen !== 'game';
+    const handNumberChanged = lastMpHandNumber !== m.hand.handNumber;
+    const handTilesChanged = handSig !== lastMpHandSignature;
+    const ended = m.hand.phase === 'hand_over' || m.hand.phase === 'match_over';
+
+    screen = 'game';
+    lastMpHandNumber = m.hand.handNumber;
+    lastMpHandSignature = handSig;
+
+    if (ended) {
+      cancelActiveDrag();
+      meldPanelSeat = null;
+      ambiguousLayoff = null;
+      if (activeModal === 'open') activeModal = null;
+      if (m.hand.phase === 'match_over') {
+        refreshMatchCount();
+      }
+    }
+
+    if (wasLobby || handNumberChanged) {
+      syncRackAfterStateChange(true);
+      checkTurnChime();
+      syncPauseCountdownTimer();
+      render();
+      return;
+    }
+
+    if (handTilesChanged) {
+      syncRackAfterStateChange(false);
+      checkTurnChime();
+      syncPauseCountdownTimer();
+      render();
+      return;
+    }
+
+    // Başkasının hamlesinde ıstaka DOM'u ve aktif sürükleme kesinlikle kesilmez!
+    checkTurnChime();
+    syncPauseCountdownTimer();
+    renderTableAndOverlaysOnly();
+  };
+
+  const connectToRoom = (code: string, isCreator: boolean): void => {
+    const clean = normalizeRoomCode(code);
+    if (clean.length < 4) {
+      showNotice('Geçerli bir oda kodu girin.');
+      return;
+    }
     clearBotTimer();
-    if (screen !== 'game' || !match) return;
-    const h = match.hand;
+    soloMatch = null;
+    teardownRoom(false);
+
+    connectingRoomCode = clean;
+    setRoomCodeInUrl(clean);
+
+    const transport = new PeerJsMeshTransport({ roomCode: clean });
+    const node = new RoomNode({
+      roomCode: clean,
+      profile,
+      initialConfig: config,
+      isCreator,
+      transport,
+      snapshotStore,
+      matchStore,
+    });
+
+    roomNode = node;
+    roomUnsub = node.subscribe(() => handleRoomStateUpdated());
+    roomSyncUnsub = node.onMatchRecordsSynced((added) => {
+      refreshMatchCount();
+      showNotice(`${added} maç kaydı eşler arası senkronize edildi.`);
+    });
+
+    render();
+    void node.start().catch((err: unknown) => {
+      const msg =
+        err instanceof Error ? err.message : 'Odaya bağlanılamadı.';
+      showNotice(msg);
+      teardownRoom(false);
+      screen = 'lobby';
+      render();
+    });
+  };
+
+  // --- TEK CİHAZ (SOLO) MAÇ YÖNETİMİ ---
+  const maybeSaveSoloMatchRecord = (m: Okey101MatchState): void => {
+    if (m.status !== 'finished' || savedSoloMatchIds.has(m.matchId)) return;
+    savedSoloMatchIds.add(m.matchId);
+
+    const participants: [
+      MatchParticipantInput,
+      MatchParticipantInput,
+      MatchParticipantInput,
+      MatchParticipantInput,
+    ] = [
+      {
+        seat: 0,
+        creditedPlayerId: profile.playerId,
+        creditedDisplayName: profile.displayName,
+        isBot: false,
+        startedAsBot: false,
+        excludeFromStats: false,
+      },
+      {
+        seat: 1,
+        creditedPlayerId: 'bot-1',
+        creditedDisplayName: 'Bot 1',
+        isBot: true,
+        startedAsBot: true,
+        excludeFromStats: true,
+      },
+      {
+        seat: 2,
+        creditedPlayerId: 'bot-2',
+        creditedDisplayName: 'Bot 2',
+        isBot: true,
+        startedAsBot: true,
+        excludeFromStats: true,
+      },
+      {
+        seat: 3,
+        creditedPlayerId: 'bot-3',
+        creditedDisplayName: 'Bot 3',
+        isBot: true,
+        startedAsBot: true,
+        excludeFromStats: true,
+      },
+    ];
+
+    const record = buildMatchRecord({
+      matchId: m.matchId,
+      playedAt: new Date().toISOString(),
+      config: m.config,
+      participants,
+      totalScores: m.scores,
+      hands: m.completedHands,
+    });
+
+    void matchStore.saveMatchRecord(record).then(() => refreshMatchCount());
+  };
+
+  const scheduleSoloBotIfNeeded = (): void => {
+    clearBotTimer();
+    if (isMultiplayer() || screen !== 'game' || !soloMatch) return;
+    const h = soloMatch.hand;
     if (h.phase === 'hand_over' || h.phase === 'match_over') return;
     if (h.currentSeat === 0) return;
 
@@ -228,39 +608,41 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
     const delayMs = 1000 + Math.floor(Math.random() * 900);
     botTimer = window.setTimeout(() => {
       botTimer = null;
-      executeBotStep();
+      executeSoloBotStep();
     }, delayMs);
   };
 
-  const executeBotStep = (): void => {
-    if (screen !== 'game' || !match) return;
-    const h = match.hand;
+  const executeSoloBotStep = (): void => {
+    if (isMultiplayer() || screen !== 'game' || !soloMatch) return;
+    const h = soloMatch.hand;
     if (h.phase === 'hand_over' || h.phase === 'match_over') return;
     if (h.currentSeat === 0) return;
 
     const seat = h.currentSeat;
-    const view = extractOkey101BotView(match, seat);
+    const view = extractOkey101BotView(soloMatch, seat);
     const action = chooseOkey101BotAction(view);
-    const res = applyOkey101Action(match, action);
+    const res = applyOkey101Action(soloMatch, action);
     if (res.ok) {
-      match = res.state;
+      soloMatch = res.state;
       const ended =
-        match.hand.phase === 'hand_over' ||
-        match.hand.phase === 'match_over';
+        soloMatch.hand.phase === 'hand_over' ||
+        soloMatch.hand.phase === 'match_over';
       if (ended) {
         cancelActiveDrag();
         meldPanelSeat = null;
         ambiguousLayoff = null;
         activeModal = null;
+        maybeSaveSoloMatchRecord(soloMatch);
       }
       checkTurnChime();
       // Başkasının hamlesinde ıstaka DOM'u ve sürükleme katmanı yeniden çizilmez!
       renderTableAndOverlaysOnly();
-      scheduleBotIfNeeded();
+      scheduleSoloBotIfNeeded();
     }
   };
 
-  const startNewMatch = (): void => {
+  const startNewSoloMatch = (): void => {
+    teardownRoom(false);
     clearBotTimer();
     const randomDealer = Math.floor(Math.random() * 4) as SeatIndex;
     lastNotifiedTurnKey = '';
@@ -268,88 +650,145 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
     ambiguousLayoff = null;
     activeModal = null;
     menuOpen = false;
+    votesOpen = false;
 
-    match = createOkey101Match({
+    soloMatch = createOkey101Match({
       config,
       dealerSeat: randomDealer,
-      seatPlayerIds: ['human-0', 'bot-1', 'bot-2', 'bot-3'],
+      seatPlayerIds: [profile.playerId, 'bot-1', 'bot-2', 'bot-3'],
     });
 
     screen = 'game';
     syncRackAfterStateChange(true);
     checkTurnChime();
     render();
-    scheduleBotIfNeeded();
+    scheduleSoloBotIfNeeded();
   };
 
   const startNextHand = (): void => {
-    if (!match) return;
+    if (roomNode) {
+      void roomNode.submitCommand({ type: 'ready_next_hand' }).then((res) => {
+        if (!res.ok && res.error) showNotice(res.error);
+      });
+      return;
+    }
+
+    if (!soloMatch) return;
     clearBotTimer();
     meldPanelSeat = null;
     ambiguousLayoff = null;
     activeModal = null;
     lastNotifiedTurnKey = '';
 
-    const res = applyOkey101Action(match, { type: 'start_next_hand' });
+    const res = applyOkey101Action(soloMatch, { type: 'start_next_hand' });
     if (res.ok) {
-      match = res.state;
+      soloMatch = res.state;
       syncRackAfterStateChange(true);
       checkTurnChime();
       render();
-      scheduleBotIfNeeded();
+      scheduleSoloBotIfNeeded();
     }
   };
 
-  // --- MOTOR HAMLE YARDIMCILARI ---
-  const dispatchHumanDraw = (source: 'deck' | 'discard'): void => {
-    if (!match) return;
-    const res = applyOkey101Action(match, {
-      type: source === 'deck' ? 'draw_from_deck' : 'draw_from_discard',
-      seat: 0,
-    });
-    if (!res.ok) {
-      showNotice(res.error);
+  // --- ORTAK HAMLE İLETİCİ (SOLO VE ÇOK OYUNCULU) ---
+  const dispatchGameAction = (
+    action: Okey101Action,
+    opts?: {
+      readonly onSuccess?: () => void;
+      readonly onError?: (err: string, reverted?: boolean) => void;
+    },
+  ): void => {
+    if (isGamePaused()) {
+      showNotice('Oyun şu an duraklatıldı.');
       return;
     }
-    match = res.state;
-    turnStartRackSlots = null;
-    syncRackAfterStateChange(false);
-    render();
-  };
 
-  const dispatchHumanDiscard = (tileId: number): void => {
-    if (!match) return;
-    const res = applyOkey101Action(match, {
-      type: 'discard',
-      seat: 0,
-      tileId,
-    });
+    if (roomNode) {
+      void roomNode
+        .submitCommand({ type: 'game_action', action })
+        .then((res) => {
+          if (!res.ok) {
+            if (res.reverted) {
+              restoreRackAfterRevert();
+              showNotice('Baraj tutmuyor');
+            } else {
+              const msg = res.error ?? 'Hamle yapılamadı.';
+              if (opts?.onError) opts.onError(msg, res.reverted);
+              else showNotice(msg);
+            }
+            render();
+            return;
+          }
+          opts?.onSuccess?.();
+        });
+      return;
+    }
+
+    if (!soloMatch) return;
+    const res = applyOkey101Action(soloMatch, action);
     if (!res.ok) {
-      match = res.state;
+      soloMatch = res.state;
       if (res.reverted) {
         restoreRackAfterRevert();
       } else {
         syncRackAfterStateChange(false);
       }
-      const msg = res.reverted ? 'Baraj tutmuyor' : res.error;
-      showNotice(msg);
+      if (opts?.onError) {
+        opts.onError(res.error, res.reverted);
+      } else {
+        showNotice(res.reverted ? 'Baraj tutmuyor' : res.error);
+      }
       render();
       return;
     }
-    match = res.state;
-    turnStartRackSlots = null;
-    selectedTileIds = [];
-    ambiguousLayoff = null;
+
+    soloMatch = res.state;
+    opts?.onSuccess?.();
     syncRackAfterStateChange(false);
     if (
-      match.hand.phase === 'hand_over' ||
-      match.hand.phase === 'match_over'
+      soloMatch.hand.phase === 'hand_over' ||
+      soloMatch.hand.phase === 'match_over'
     ) {
       meldPanelSeat = null;
+      maybeSaveSoloMatchRecord(soloMatch);
     }
     checkTurnChime();
     render();
-    scheduleBotIfNeeded();
+    scheduleSoloBotIfNeeded();
+  };
+
+  // --- MOTOR HAMLE YARDIMCILARI ---
+  const dispatchHumanDraw = (source: 'deck' | 'discard'): void => {
+    const mySeat = getMySeat();
+    dispatchGameAction(
+      {
+        type: source === 'deck' ? 'draw_from_deck' : 'draw_from_discard',
+        seat: mySeat,
+      },
+      {
+        onSuccess: () => {
+          turnStartRackSlots = null;
+        },
+      },
+    );
+  };
+
+  const dispatchHumanDiscard = (tileId: number): void => {
+    const mySeat = getMySeat();
+    dispatchGameAction(
+      {
+        type: 'discard',
+        seat: mySeat,
+        tileId,
+      },
+      {
+        onSuccess: () => {
+          turnStartRackSlots = null;
+          selectedTileIds = [];
+          ambiguousLayoff = null;
+        },
+      },
+    );
   };
 
   const dispatchHumanPanelDrop = (
@@ -357,14 +796,20 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
     targetKey: string,
     clickedWildcardSlot = false,
   ): void => {
-    if (!match) return;
-    const h = match.hand;
-    if (h.currentSeat !== 0 || h.phase !== 'playing') {
+    const m = getActiveMatch();
+    if (!m) return;
+    if (isGamePaused()) {
+      showNotice('Oyun şu an duraklatıldı.');
+      return;
+    }
+    const mySeat = getMySeat();
+    const h = m.hand;
+    if (h.currentSeat !== mySeat || h.phase !== 'playing') {
       showNotice('İşleme yapmak için sıranızda taş çekmiş olmalısınız.');
       return;
     }
 
-    const tile = h.hands[0].find((t) => t.id === tileId);
+    const tile = h.hands[mySeat].find((t) => t.id === tileId);
     if (!tile) return;
 
     const [kind, idStr] = targetKey.split('-');
@@ -373,29 +818,28 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
 
     if (kind === 'pair') {
       captureTurnStartRackIfUnset();
-      const res = applyOkey101Action(match, {
-        type: 'take_okey_from_pair',
-        seat: 0,
-        pairId: targetId,
-        tileId,
-      });
-      if (!res.ok) {
-        showNotice(res.error);
-        return;
-      }
-      match = res.state;
-      selectedTileIds = [];
-      ambiguousLayoff = null;
-      syncRackAfterStateChange(false);
-      render();
+      dispatchGameAction(
+        {
+          type: 'take_okey_from_pair',
+          seat: mySeat,
+          pairId: targetId,
+          tileId,
+        },
+        {
+          onSuccess: () => {
+            selectedTileIds = [];
+            ambiguousLayoff = null;
+          },
+        },
+      );
       return;
     }
 
     if (kind === 'meld') {
-      const meld = h.tableMelds.find((m) => m.id === targetId);
+      const meld = h.tableMelds.find((tm) => tm.id === targetId);
       if (!meld) return;
 
-      const allowWrap = match.config.okey101.allowWrap12131;
+      const allowWrap = m.config.okey101.allowWrap12131;
       const canTakeOkey = tryTakeOkeyFromMeld(meld, tile, h.okeySpec).valid;
       const startOk =
         meld.type === 'run' &&
@@ -407,28 +851,28 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
         meld.type === 'set' &&
         tryLayoffTilesToMeld(meld, [tile], h.okeySpec, allowWrap).valid;
 
-      // Öncelik: okey alma (seride çakışmaz; 3'lü grupta okeye tıklandıysa veya tek seçenekse)
-      if (canTakeOkey && (clickedWildcardSlot || (!startOk && !endOk && !setOk) || meld.type === 'run')) {
+      if (
+        canTakeOkey &&
+        (clickedWildcardSlot || (!startOk && !endOk && !setOk) || meld.type === 'run')
+      ) {
         captureTurnStartRackIfUnset();
-        const res = applyOkey101Action(match, {
-          type: 'take_okey_from_meld',
-          seat: 0,
-          meldId: meld.id,
-          tileId,
-        });
-        if (!res.ok) {
-          showNotice(res.error);
-          return;
-        }
-        match = res.state;
-        selectedTileIds = [];
-        ambiguousLayoff = null;
-        syncRackAfterStateChange(false);
-        render();
+        dispatchGameAction(
+          {
+            type: 'take_okey_from_meld',
+            seat: mySeat,
+            meldId: meld.id,
+            tileId,
+          },
+          {
+            onSuccess: () => {
+              selectedTileIds = [];
+              ambiguousLayoff = null;
+            },
+          },
+        );
         return;
       }
 
-      // Yalnızca iki uca da uyuyorsa sağ ve solda "İşle" düğmeleri çıksın
       if (meld.type === 'run' && startOk && endOk) {
         ambiguousLayoff = { meldId: meld.id, tileId };
         render();
@@ -445,53 +889,55 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
           : undefined;
 
       captureTurnStartRackIfUnset();
-      const res = applyOkey101Action(match, {
-        type: 'layoff_to_meld',
-        seat: 0,
-        meldId: meld.id,
-        tileIds: [tileId],
-        ...(position ? { position } : {}),
-      });
-      if (!res.ok) {
-        showNotice(res.error);
-        return;
-      }
-      match = res.state;
-      selectedTileIds = [];
-      ambiguousLayoff = null;
-      syncRackAfterStateChange(false);
-      // Panel işlemeden sonra açık kalır
-      render();
+      dispatchGameAction(
+        {
+          type: 'layoff_to_meld',
+          seat: mySeat,
+          meldId: meld.id,
+          tileIds: [tileId],
+          ...(position ? { position } : {}),
+        },
+        {
+          onSuccess: () => {
+            selectedTileIds = [];
+            ambiguousLayoff = null;
+          },
+        },
+      );
     }
   };
 
   const executeAmbiguousLayoff = (position: 'start' | 'end'): void => {
-    if (!match || !ambiguousLayoff) return;
+    if (!getActiveMatch() || !ambiguousLayoff) return;
     const { meldId, tileId } = ambiguousLayoff;
-    captureTurnStartRackIfUnset();
-    const res = applyOkey101Action(match, {
-      type: 'layoff_to_meld',
-      seat: 0,
-      meldId,
-      tileIds: [tileId],
-      position,
-    });
     ambiguousLayoff = null;
-    if (!res.ok) {
-      showNotice(res.error);
-      render();
-      return;
-    }
-    match = res.state;
-    selectedTileIds = [];
-    syncRackAfterStateChange(false);
-    render();
+    captureTurnStartRackIfUnset();
+    dispatchGameAction(
+      {
+        type: 'layoff_to_meld',
+        seat: getMySeat(),
+        meldId,
+        tileIds: [tileId],
+        position,
+      },
+      {
+        onSuccess: () => {
+          selectedTileIds = [];
+        },
+      },
+    );
   };
 
   const dispatchReturnLeftDiscard = (tileId: number): void => {
-    if (!match) return;
-    const h = match.hand;
-    if (h.currentSeat !== 0 || h.phase !== 'playing' || h.turnDrawSource !== 'discard') {
+    const m = getActiveMatch();
+    if (!m) return;
+    const mySeat = getMySeat();
+    const h = m.hand;
+    if (
+      h.currentSeat !== mySeat ||
+      h.phase !== 'playing' ||
+      h.turnDrawSource !== 'discard'
+    ) {
       showNotice('Desteden çekilen taş geri bırakılamaz.');
       return;
     }
@@ -499,56 +945,62 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
       showNotice('Yalnızca yandan aldığınız taşı geri bırakabilirsiniz.');
       return;
     }
-    const res = applyOkey101Action(match, {
-      type: 'cancel_discard_draw',
-      seat: 0,
-    });
-    if (!res.ok) {
-      showNotice(res.error);
-      return;
-    }
-    match = res.state;
-    ambiguousLayoff = null;
-    selectedTileIds = [];
-    restoreRackAfterRevert();
-    showNotice('Yandan alınan taş geri bırakıldı, desteden çekildi.');
-    render();
+    dispatchGameAction(
+      {
+        type: 'cancel_discard_draw',
+        seat: mySeat,
+      },
+      {
+        onSuccess: () => {
+          ambiguousLayoff = null;
+          selectedTileIds = [];
+          restoreRackAfterRevert();
+          showNotice('Yandan alınan taş geri bırakıldı, desteden çekildi.');
+        },
+      },
+    );
   };
 
   const dispatchLayoffPairToPairsPlayer = (
     targetSeat: SeatIndex,
     pair: readonly [number, number],
   ): void => {
-    if (!match) return;
-    const h = match.hand;
-    if (h.currentSeat !== 0 || h.phase !== 'playing') {
+    const m = getActiveMatch();
+    if (!m) return;
+    const mySeat = getMySeat();
+    const h = m.hand;
+    if (h.currentSeat !== mySeat || h.phase !== 'playing') {
       showNotice('Çift işlemek için sıranızda taş çekmiş olmalısınız.');
       return;
     }
     captureTurnStartRackIfUnset();
-    const res = applyOkey101Action(match, {
-      type: 'layoff_pair_to_pairs_player',
-      seat: 0,
-      targetSeat,
-      pair,
-    });
-    if (!res.ok) {
-      showNotice(res.error);
-      return;
-    }
-    match = res.state;
-    selectedTileIds = [];
-    ambiguousLayoff = null;
-    syncRackAfterStateChange(false);
-    render();
+    dispatchGameAction(
+      {
+        type: 'layoff_pair_to_pairs_player',
+        seat: mySeat,
+        targetSeat,
+        pair,
+      },
+      {
+        onSuccess: () => {
+          selectedTileIds = [];
+          ambiguousLayoff = null;
+        },
+      },
+    );
   };
 
   // --- HISTORY API GERİ TUŞU KORUMASI ---
   const backGuard = installBackGuard({
-    shouldWarnOnUnload: () => screen === 'game',
+    shouldWarnOnUnload: () => screen === 'game' || roomNode !== null,
     onBack: () => {
-      if (activeModal !== null) {
+      if (activeModal !== null && activeModal !== 'first-name') {
         activeModal = null;
+        render();
+        return true;
+      }
+      if (votesOpen) {
+        votesOpen = false;
         render();
         return true;
       }
@@ -570,6 +1022,23 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
       return false;
     },
   });
+
+  // --- MOBİL EKRAN KİLİDİ / UYGULAMA DEĞİŞİMİ (MADDE 20) ---
+  const handleVisibilityChange = (): void => {
+    if (!roomNode) return;
+    if (document.visibilityState === 'hidden') {
+      roomNode.notifyVisibilityHidden();
+    } else if (document.visibilityState === 'visible') {
+      roomNode.notifyVisibilityVisible();
+    }
+  };
+  const handlePageHide = (): void => {
+    roomNode?.notifyVisibilityHidden();
+  };
+  if (typeof document.addEventListener === 'function') {
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+  }
+  window.addEventListener('pagehide', handlePageHide);
 
   // --- POINTER EVENTS SÜRÜKLEME (ÖLÇEKLİ SAHNEDE DOĞRU KONUM) ---
   const findSlotIndexAtPoint = (clientX: number, clientY: number): number | null => {
@@ -612,7 +1081,9 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
     clientX: number,
     clientY: number,
   ): SeatIndex | null => {
-    const body = tableLayer.querySelector<HTMLElement>('.meld-panel__body[data-panel-pair-seat]');
+    const body = tableLayer.querySelector<HTMLElement>(
+      '.meld-panel__body[data-panel-pair-seat]',
+    );
     if (!body) return null;
     const rect = body.getBoundingClientRect();
     if (
@@ -857,16 +1328,23 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
 
   // --- RAKİP ISTAKALARI (SOL, ÜST, SAĞ KENARDA İNCE AHŞAP ŞERİT) ---
   const renderOpponentRackStrip = (
-    seat: 1 | 2 | 3,
+    seat: SeatIndex,
     position: 'top' | 'left' | 'right',
   ): HTMLElement => {
-    const h = match!.hand;
+    const m = getActiveMatch()!;
+    const h = m.hand;
     const isActive =
+      !isGamePaused() &&
       h.phase !== 'hand_over' &&
       h.phase !== 'match_over' &&
       h.currentSeat === seat;
     const isStarter = h.startingSeat === seat;
     const count = h.hands[seat].length;
+    const rs = getRoomState();
+    const isDisconnected =
+      rs !== null &&
+      rs.seats[seat].controller === 'human' &&
+      !rs.seats[seat].connected;
 
     const strip = document.createElement('div');
     strip.className = `opp-rack opp-rack--${position}${isActive ? ' opp-rack--active' : ''}`;
@@ -875,7 +1353,7 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
     label.className = 'opp-rack__label';
     label.innerHTML = `
       ${isActive ? '<span class="opp-rack__arrow">▶</span>' : ''}
-      <span>${getSeatName(seat)}</span>
+      <span>${getSeatName(seat)}${isDisconnected ? ' (Koptu)' : ''}</span>
       <span class="opp-rack__count">${count}</span>
       ${isStarter ? `<span class="opp-rack__dice" title="Eli başlatan">${DICE_SVG}</span>` : ''}
     `;
@@ -889,18 +1367,23 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
     seat: SeatIndex,
     cornerClass: 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right',
   ): HTMLElement => {
-    const h = match!.hand;
+    const m = getActiveMatch()!;
+    const h = m.hand;
+    const pSeats = getPerspectiveSeats();
     const pile = h.discardPiles[seat];
     const topTile = pile.length > 0 ? pile[pile.length - 1]! : null;
     const okeySpec = h.okeySpec;
 
-    const isMyDrawPhase = h.currentSeat === 0 && h.phase === 'waiting_draw';
-    const isMyDiscardPhase = h.currentSeat === 0 && h.phase === 'playing';
+    const paused = isGamePaused();
+    const isMyDrawPhase =
+      !paused && h.currentSeat === pSeats.bottom && h.phase === 'waiting_draw';
+    const isMyDiscardPhase =
+      !paused && h.currentSeat === pSeats.bottom && h.phase === 'playing';
 
     const slot = document.createElement('div');
     slot.className = `corner-discard corner-discard--${cornerClass}`;
 
-    if (seat === 0) {
+    if (seat === pSeats.bottom) {
       slot.dataset.dropZone = 'discard';
       const showDropStyle =
         isMyDiscardPhase && (topTile === null || selectedTileIds.length === 1);
@@ -926,9 +1409,10 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
           dispatchHumanDiscard(selectedTileIds[0]!);
         }
       });
-    } else if (seat === 3) {
+    } else if (seat === pSeats.left) {
       const canReturnLeftDiscard =
-        h.currentSeat === 0 &&
+        !paused &&
+        h.currentSeat === pSeats.bottom &&
         h.phase === 'playing' &&
         h.turnDrawSource === 'discard';
 
@@ -1003,17 +1487,18 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
   ): HTMLElement => {
     const zone = document.createElement('div');
     zone.className = `meld-zone meld-zone--${side}`;
-    if (!match) {
+    const m = getActiveMatch();
+    if (!m) {
       zone.classList.add('meld-zone--empty');
       return zone;
     }
 
-    const h = match.hand;
-    const seatMelds = h.tableMelds.filter((m) => m.ownerSeat === seat);
+    const h = m.hand;
+    const seatMelds = h.tableMelds.filter((tm) => tm.ownerSeat === seat);
     const seatPairs = h.tablePairs.filter((pr) => pr.ownerSeat === seat);
 
     const groups: readonly (readonly Tile[])[] = [
-      ...seatMelds.map((m) => m.slots.map((s) => s.tile)),
+      ...seatMelds.map((tm) => tm.slots.map((s) => s.tile)),
       ...seatPairs.map((pr) => pr.tiles),
     ];
 
@@ -1073,20 +1558,22 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
     return zone;
   };
 
-  // --- 101 PER PANELİ (SEKMELİ, KAYDIRMASIZ OTOMATİK BÜYÜME, İPUCUSUZ) ---
+  // --- 101 PER PANELİ ---
   const getTabStatusLabel = (seat: SeatIndex, status: PlayerOpenStatus): string => {
     if (status === 'melds') return 'Açtı';
     if (status === 'pairs') return 'Çift açtı';
-    return seat === 0 ? 'Açmadınız' : 'Açmadı';
+    return seat === getMySeat() ? 'Açmadınız' : 'Açmadı';
   };
 
   const renderMeldPanel = (): HTMLElement | null => {
-    if (!match || meldPanelSeat === null) {
+    const m = getActiveMatch();
+    if (!m || meldPanelSeat === null) {
       return null;
     }
 
-    const h = match.hand;
+    const h = m.hand;
     const activeSeat = meldPanelSeat;
+    const pSeats = getPerspectiveSeats();
 
     const panel = document.createElement('section');
     panel.className = 'meld-panel';
@@ -1100,11 +1587,11 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
     tabs.className = 'meld-panel__tabs';
     tabs.setAttribute('role', 'tablist');
 
-    for (const s of [3, 2, 1, 0] as SeatIndex[]) {
+    for (const s of [pSeats.left, pSeats.top, pSeats.right, pSeats.bottom]) {
       const count =
         h.tableMelds
-          .filter((m) => m.ownerSeat === s)
-          .reduce((sum, m) => sum + m.slots.length, 0) +
+          .filter((tm) => tm.ownerSeat === s)
+          .reduce((sum, tm) => sum + tm.slots.length, 0) +
         h.tablePairs.filter((pr) => pr.ownerSeat === s).length * 2;
       const statusText = getTabStatusLabel(s, h.openStatus[s]);
 
@@ -1139,12 +1626,10 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
     head.appendChild(closeBtn);
     panel.appendChild(head);
 
-    // İçeride ikinci oyuncu adı ve saran kutu YOK; perler kaydırmasız tüm paneli doldurur
     const body = document.createElement('div');
     body.className = 'meld-panel__body';
     body.setAttribute('role', 'tabpanel');
 
-    // Çift işleme: çift açmış oyuncunun sekmesinde 2 taş seçip alana dokunarak veya sürükleyerek işlenir
     if (h.openStatus[activeSeat] === 'pairs') {
       body.dataset.panelPairSeat = String(activeSeat);
       body.addEventListener('click', () => {
@@ -1158,14 +1643,14 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
     }
 
     const seatMelds: TableMeld[] = h.tableMelds.filter(
-      (m) => m.ownerSeat === activeSeat,
+      (tm) => tm.ownerSeat === activeSeat,
     );
     const seatPairs: TablePair[] = h.tablePairs.filter(
       (pr) => pr.ownerSeat === activeSeat,
     );
 
     const groupSizes: number[] = [
-      ...seatMelds.map((m) => m.slots.length),
+      ...seatMelds.map((tm) => tm.slots.length),
       ...seatPairs.map(() => 2),
     ];
 
@@ -1173,12 +1658,11 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
       const empty = document.createElement('div');
       empty.className = 'meld-panel__empty';
       empty.textContent =
-        activeSeat === 0
+        activeSeat === pSeats.bottom
           ? 'Henüz açmadınız.'
           : `${getSeatName(activeSeat)} henüz açmadı.`;
       body.appendChild(empty);
     } else {
-      // Panel içi 1210 x 384 alanı kaydırmasız dolduracak en büyük taş boyutu
       const fit = computeAutoFitTileSize({
         innerWidth: 1180,
         innerHeight: 376,
@@ -1298,22 +1782,263 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
     return panel;
   };
 
+  // --- KÜÇÜK OYLAMALAR DÜĞMESİ & AÇILIR PENCERE (YALNIZCA ÇOK OYUNCULU, MADDE 20-21) ---
+  const renderVotesControl = (): HTMLElement | null => {
+    const rs = getRoomState();
+    if (!roomNode || !rs || rs.phase === 'lobby' || rs.phase === 'finished') {
+      return null;
+    }
+
+    const activeBotVotes = Object.values(rs.botContinueVotes).filter(
+      (v): v is NonNullable<typeof v> => v !== undefined,
+    );
+    const pendingTakeovers = rs.takeoverRequests.filter(
+      (r) => r.status === 'voting',
+    );
+    const badgeCount =
+      activeBotVotes.length +
+      pendingTakeovers.length +
+      (rs.mola.active || rs.mola.requestPlayerIds.length > 0 ? 1 : 0);
+
+    const wrap = document.createElement('div');
+    wrap.className = 'corner-votes-wrap';
+    wrap.addEventListener('click', (e) => e.stopPropagation());
+
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'corner-votes-btn';
+    btn.setAttribute('aria-label', 'Oylamalar ve Mola');
+    btn.title = 'Oylamalar ve Mola';
+    btn.innerHTML = `⚖${badgeCount > 0 ? `<span class="corner-votes-badge">${badgeCount}</span>` : ''}`;
+    btn.addEventListener('click', () => {
+      votesOpen = !votesOpen;
+      menuOpen = false;
+      renderTableAndOverlaysOnly();
+    });
+    wrap.appendChild(btn);
+
+    if (votesOpen) {
+      const pop = document.createElement('div');
+      pop.className = 'votes-popover';
+
+      // 1) Mola bölümü
+      const molaSec = document.createElement('div');
+      molaSec.className = 'votes-popover__section';
+      molaSec.innerHTML = `<div class="votes-popover__title">Mola (1 Dakika)</div>`;
+      const molaRow = document.createElement('div');
+      molaRow.className = 'votes-popover__row';
+      const connectedHumans = rs.seats.filter(
+        (s) => s.controller === 'human' && s.connected,
+      ).length;
+      const molaThreshold = connectedHumans <= 1 ? 1 : 2;
+
+      if (rs.mola.active) {
+        const remSec = Math.max(
+          0,
+          Math.ceil(((rs.mola.endsAtMs ?? Date.now()) - Date.now()) / 1000),
+        );
+        const alreadyReady = rs.mola.readyPlayerIds.includes(profile.playerId);
+        molaRow.innerHTML = `<span>Mola sürüyor (${remSec} sn) · Hazır: ${rs.mola.readyPlayerIds.length}/${connectedHumans}</span>`;
+        const readyBtn = document.createElement('button');
+        readyBtn.type = 'button';
+        readyBtn.className = 'btn btn--sm btn--primary';
+        readyBtn.textContent = alreadyReady ? 'Hazırsın' : 'Hazır';
+        readyBtn.disabled = alreadyReady;
+        readyBtn.addEventListener('click', () => {
+          void roomNode?.submitCommand({ type: 'ready_from_mola' });
+        });
+        molaRow.appendChild(readyBtn);
+      } else {
+        const requested = rs.mola.requestPlayerIds.includes(profile.playerId);
+        molaRow.innerHTML = `<span>İstek: ${rs.mola.requestPlayerIds.length}/${molaThreshold}</span>`;
+        const reqBtn = document.createElement('button');
+        reqBtn.type = 'button';
+        reqBtn.className = 'btn btn--sm';
+        reqBtn.textContent = requested ? 'İstendi' : 'Mola İste';
+        reqBtn.disabled = requested;
+        reqBtn.addEventListener('click', () => {
+          void roomNode?.submitCommand({ type: 'request_mola' });
+        });
+        molaRow.appendChild(reqBtn);
+      }
+      molaSec.appendChild(molaRow);
+      pop.appendChild(molaSec);
+
+      // 2) Kopan oyuncular / Botla devam
+      const disconnectedSeats = rs.seats.filter(
+        (s) => s.controller === 'human' && !s.connected,
+      );
+      if (disconnectedSeats.length > 0) {
+        const discSec = document.createElement('div');
+        discSec.className = 'votes-popover__section';
+        discSec.innerHTML = `<div class="votes-popover__title">Botla Devam Oylaması</div>`;
+        for (const s of disconnectedSeats) {
+          const vote = rs.botContinueVotes[s.seat];
+          const row = document.createElement('div');
+          row.className = 'votes-popover__row';
+          if (!vote) {
+            const elapsed = Math.floor(
+              (Date.now() - (s.disconnectedAtMs ?? Date.now())) / 1000,
+            );
+            const left = Math.max(0, 60 - elapsed);
+            row.innerHTML = `<span>${s.activeDisplayName} koptu</span><small>Oylama ${left} sn sonra</small>`;
+          } else {
+            row.innerHTML = `<span>${s.activeDisplayName} (Evet: ${vote.yesPlayerIds.length}, Hayır: ${vote.noPlayerIds.length})</span>`;
+            const btns = document.createElement('div');
+            btns.className = 'votes-popover__btns';
+            const yesBtn = document.createElement('button');
+            yesBtn.type = 'button';
+            yesBtn.className = 'btn btn--sm btn--primary';
+            yesBtn.textContent = 'Botla devam';
+            yesBtn.addEventListener('click', () => {
+              void roomNode?.submitCommand({
+                type: 'vote_bot_continue',
+                seat: s.seat,
+                vote: 'yes',
+              });
+            });
+            const noBtn = document.createElement('button');
+            noBtn.type = 'button';
+            noBtn.className = 'btn btn--sm';
+            noBtn.textContent = 'Bekle';
+            noBtn.addEventListener('click', () => {
+              void roomNode?.submitCommand({
+                type: 'vote_bot_continue',
+                seat: s.seat,
+                vote: 'no',
+              });
+            });
+            btns.appendChild(yesBtn);
+            btns.appendChild(noBtn);
+            row.appendChild(btns);
+          }
+          discSec.appendChild(row);
+        }
+        pop.appendChild(discSec);
+      }
+
+      // 3) Koltuk devralma istekleri
+      if (pendingTakeovers.length > 0) {
+        const tkSec = document.createElement('div');
+        tkSec.className = 'votes-popover__section';
+        tkSec.innerHTML = `<div class="votes-popover__title">Koltuk Devralma İstekleri</div>`;
+        for (const req of pendingTakeovers) {
+          const row = document.createElement('div');
+          row.className = 'votes-popover__row';
+          row.innerHTML = `<span>${req.candidateDisplayName} → ${req.seat + 1}. Koltuk (${req.approvedPlayerIds.length}/${connectedHumans})</span>`;
+          const btns = document.createElement('div');
+          btns.className = 'votes-popover__btns';
+          const okBtn = document.createElement('button');
+          okBtn.type = 'button';
+          okBtn.className = 'btn btn--sm btn--primary';
+          okBtn.textContent = 'Onayla';
+          okBtn.addEventListener('click', () => {
+            void roomNode?.submitCommand({
+              type: 'vote_takeover',
+              requestId: req.requestId,
+              approve: true,
+            });
+          });
+          const rejBtn = document.createElement('button');
+          rejBtn.type = 'button';
+          rejBtn.className = 'btn btn--sm';
+          rejBtn.textContent = 'Reddet';
+          rejBtn.addEventListener('click', () => {
+            void roomNode?.submitCommand({
+              type: 'vote_takeover',
+              requestId: req.requestId,
+              approve: false,
+            });
+          });
+          btns.appendChild(okBtn);
+          btns.appendChild(rejBtn);
+          row.appendChild(btns);
+          tkSec.appendChild(row);
+        }
+        pop.appendChild(tkSec);
+      }
+
+      wrap.appendChild(pop);
+    }
+
+    return wrap;
+  };
+
+  // --- KOMPAKT DURAKLATMA / MOLA ŞERİDİ ---
+  const renderPausePill = (): HTMLElement | null => {
+    const rs = getRoomState();
+    if (!roomNode || !rs || rs.phase !== 'paused') return null;
+
+    const pill = document.createElement('div');
+    pill.className = 'pause-pill';
+
+    if (rs.mola.active) {
+      const remSec = Math.max(
+        0,
+        Math.ceil(((rs.mola.endsAtMs ?? Date.now()) - Date.now()) / 1000),
+      );
+      const connectedHumans = rs.seats.filter(
+        (s) => s.controller === 'human' && s.connected,
+      ).length;
+      const alreadyReady = rs.mola.readyPlayerIds.includes(profile.playerId);
+      const txt = document.createElement('span');
+      txt.textContent = `⏸ Mola — ${remSec} sn (Hazır: ${rs.mola.readyPlayerIds.length}/${connectedHumans})`;
+      pill.appendChild(txt);
+
+      const readyBtn = document.createElement('button');
+      readyBtn.type = 'button';
+      readyBtn.className = 'btn btn--sm btn--primary';
+      readyBtn.textContent = alreadyReady ? 'Hazırsın' : 'Hazır';
+      readyBtn.disabled = alreadyReady;
+      readyBtn.addEventListener('click', () => {
+        void roomNode?.submitCommand({ type: 'ready_from_mola' });
+      });
+      pill.appendChild(readyBtn);
+      return pill;
+    }
+
+    const disc = rs.seats.filter((s) => s.controller === 'human' && !s.connected);
+    const names = disc.map((s) => s.activeDisplayName).join(', ');
+    const txt = document.createElement('span');
+    txt.textContent = `⏸ Oyun durdu — ${names} bekleniyor`;
+    pill.appendChild(txt);
+
+    const hasOpenVote = disc.some((s) => rs.botContinueVotes[s.seat] !== undefined);
+    if (hasOpenVote) {
+      const voteBtn = document.createElement('button');
+      voteBtn.type = 'button';
+      voteBtn.className = 'btn btn--sm btn--primary';
+      voteBtn.textContent = 'Botla devam oyla';
+      voteBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        votesOpen = true;
+        renderTableAndOverlaysOnly();
+      });
+      pill.appendChild(voteBtn);
+    }
+
+    return pill;
+  };
+
   // --- MASA YÜZEYİ ---
   const renderTableFelt = (): HTMLElement => {
     const felt = document.createElement('main');
     felt.className = 'table-felt';
-    const h = match!.hand;
+    const m = getActiveMatch()!;
+    const h = m.hand;
+    const activeCfg = getActiveConfig();
+    const pSeats = getPerspectiveSeats();
 
-    // 3 rakibin ince ahşap ıstaka şeritleri (üst, sol, sağ)
-    felt.appendChild(renderOpponentRackStrip(2, 'top'));
-    felt.appendChild(renderOpponentRackStrip(3, 'left'));
-    felt.appendChild(renderOpponentRackStrip(1, 'right'));
+    // 3 rakibin ince ahşap ıstaka şeritleri (perspektife göre)
+    felt.appendChild(renderOpponentRackStrip(pSeats.top, 'top'));
+    felt.appendChild(renderOpponentRackStrip(pSeats.left, 'left'));
+    felt.appendChild(renderOpponentRackStrip(pSeats.right, 'right'));
 
-    // 4 köşede yalnızca atılan taşlar
-    felt.appendChild(renderCornerDiscard(2, 'top-left'));
-    felt.appendChild(renderCornerDiscard(1, 'top-right'));
-    felt.appendChild(renderCornerDiscard(3, 'bottom-left'));
-    felt.appendChild(renderCornerDiscard(0, 'bottom-right'));
+    // 4 köşede yalnızca atılan taşlar (perspektife göre)
+    felt.appendChild(renderCornerDiscard(pSeats.top, 'top-left'));
+    felt.appendChild(renderCornerDiscard(pSeats.right, 'top-right'));
+    felt.appendChild(renderCornerDiscard(pSeats.left, 'bottom-left'));
+    felt.appendChild(renderCornerDiscard(pSeats.bottom, 'bottom-right'));
 
     // Sessiz sağ üst menü
     const menuWrap = document.createElement('div');
@@ -1327,6 +2052,7 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
     menuBtn.addEventListener('click', (e) => {
       e.stopPropagation();
       menuOpen = !menuOpen;
+      votesOpen = false;
       render();
     });
 
@@ -1346,19 +2072,27 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
       dropdown.appendChild(btn);
     };
 
-    addItem('Puan tablosu', `El ${h.handNumber}/${config.okey101.totalHands}`, () => {
+    addItem('Puan tablosu', `El ${h.handNumber}/${activeCfg.okey101.totalHands}`, () => {
       activeModal = 'scores';
       render();
     });
     addItem('Açılan perler', 'Panel', () => {
-      meldPanelSeat = 0;
+      meldPanelSeat = pSeats.bottom;
       render();
     });
     addItem('Ayarlar', 'Kilitli', () => {
       activeModal = 'settings';
       render();
     });
-    addItem('Masadan çık', '↩', () => {
+    if (isMultiplayer()) {
+      const rs = getRoomState();
+      if (rs) {
+        addItem('Oda linki', rs.roomCode, () => {
+          copyCurrentRoomLink();
+        });
+      }
+    }
+    addItem(isMultiplayer() ? 'Odadan çık' : 'Masadan çık', '↩', () => {
       activeModal = 'confirm-exit';
       render();
     });
@@ -1367,11 +2101,17 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
     menuWrap.appendChild(dropdown);
     felt.appendChild(menuWrap);
 
-    // 101'de 4 yönlü açılan per alanları
-    felt.appendChild(renderTableMeldZone(2, 'top', 748, 142));
-    felt.appendChild(renderTableMeldZone(0, 'bottom', 748, 146));
-    felt.appendChild(renderTableMeldZone(3, 'left', 274, 214));
-    felt.appendChild(renderTableMeldZone(1, 'right', 274, 214));
+    // Çok oyunculu küçük Oylamalar düğmesi (sağ üst menü altında)
+    const votesControl = renderVotesControl();
+    if (votesControl) {
+      felt.appendChild(votesControl);
+    }
+
+    // 101'de 4 yönlü açılan per alanları (perspektife göre)
+    felt.appendChild(renderTableMeldZone(pSeats.top, 'top', 748, 142));
+    felt.appendChild(renderTableMeldZone(pSeats.bottom, 'bottom', 748, 146));
+    felt.appendChild(renderTableMeldZone(pSeats.left, 'left', 274, 214));
+    felt.appendChild(renderTableMeldZone(pSeats.right, 'right', 274, 214));
 
     // Merkez: Deste + Gösterge + güncel açma limiti
     const center = document.createElement('div');
@@ -1380,7 +2120,10 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
     const centerTiles = document.createElement('div');
     centerTiles.className = 'table-center__tiles';
 
-    const isMyDrawPhase = h.currentSeat === 0 && h.phase === 'waiting_draw';
+    const isMyDrawPhase =
+      !isGamePaused() &&
+      h.currentSeat === pSeats.bottom &&
+      h.phase === 'waiting_draw';
 
     const deckBtn = document.createElement('button');
     deckBtn.type = 'button';
@@ -1404,14 +2147,14 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
     centerTiles.appendChild(indicatorEl);
     center.appendChild(centerTiles);
 
-    const reqPts = getRequiredMeldOpenPoints(match!.hand, match!.config);
-    const reqPairs = getRequiredPairOpenCount(match!.hand, match!.config);
+    const reqPts = getRequiredMeldOpenPoints(m.hand, m.config);
+    const reqPairs = getRequiredPairOpenCount(m.hand, m.config);
     const limitEl = document.createElement('div');
     limitEl.className = 'table-center__limit';
     limitEl.textContent = `Açma ${reqPts} · Çift ${reqPairs}`;
     center.appendChild(limitEl);
 
-    if (!isStandardRuleConfig(config)) {
+    if (!isStandardRuleConfig(activeCfg)) {
       const unranked = document.createElement('div');
       unranked.className = 'table-center__unranked';
       unranked.textContent = 'Sıralama dışı';
@@ -1419,6 +2162,12 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
     }
 
     felt.appendChild(center);
+
+    // Duraklatma / Mola kompakt şeridi
+    const pausePill = renderPausePill();
+    if (pausePill) {
+      felt.appendChild(pausePill);
+    }
 
     // Sol alt: "Diz"
     const leftControls = document.createElement('div');
@@ -1440,7 +2189,11 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
     felt.appendChild(leftControls);
 
     // Sağ alt: sıra bendeyken taş çektikten sonra "Aç" hep görünür
-    if (h.currentSeat === 0 && h.phase === 'playing') {
+    if (
+      !isGamePaused() &&
+      h.currentSeat === pSeats.bottom &&
+      h.phase === 'playing'
+    ) {
       const rightControls = document.createElement('div');
       rightControls.className = 'table-controls-right';
 
@@ -1449,8 +2202,9 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
       openBtn.className = 'btn btn--primary';
       openBtn.textContent = 'Aç';
       openBtn.addEventListener('click', () => {
-        if (!match) return;
-        const myStatus = match.hand.openStatus[0];
+        const curMatch = getActiveMatch();
+        if (!curMatch) return;
+        const myStatus = curMatch.hand.openStatus[getMySeat()];
         openModalMode = myStatus === 'pairs' ? 'pairs' : 'melds';
         uncheckedOpenIds = new Set<string>();
         activeModal = 'open';
@@ -1472,12 +2226,15 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
 
   // --- BENİM ISTAKAM (2x15, 80px taşlar + kenarda adım, zar, sıra oku) ---
   const renderRack = (): HTMLElement => {
-    const h = match!.hand;
+    const m = getActiveMatch()!;
+    const h = m.hand;
+    const mySeat = getMySeat();
     const isMyTurn =
+      !isGamePaused() &&
       h.phase !== 'hand_over' &&
       h.phase !== 'match_over' &&
-      h.currentSeat === 0;
-    const isStarter = h.startingSeat === 0;
+      h.currentSeat === mySeat;
+    const isStarter = h.startingSeat === mySeat;
     const tileMap = getHumanTileMap();
 
     const wrap = document.createElement('section');
@@ -1486,13 +2243,12 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
     const board = document.createElement('div');
     board.className = `rack-board${isMyTurn ? ' rack-board--my-turn' : ''}`;
 
-    // Benim adım kendi ıstakamın kenarında
     const selfTag = document.createElement('div');
     selfTag.className = `self-rack-tag${isMyTurn ? ' self-rack-tag--active' : ''}`;
     selfTag.innerHTML = `
       ${isMyTurn ? '<span class="self-rack-tag__arrow">▶</span>' : ''}
-      <span>${getSeatName(0)}</span>
-      <span class="self-rack-tag__count">${h.hands[0].length}</span>
+      <span>${getSeatName(mySeat)}</span>
+      <span class="self-rack-tag__count">${h.hands[mySeat].length}</span>
       ${isStarter ? `<span class="self-rack-tag__dice" title="Eli başlatan">${DICE_SVG}</span>` : ''}
     `;
     board.appendChild(selfTag);
@@ -1576,12 +2332,13 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
     return wrap;
   };
 
-  // --- "AÇ" PENCERESİ (PER AÇ / ÇİFT AÇ, TOPLAM PUAN YOK, BOŞLUKSUZ ALGILAMA) ---
+  // --- "AÇ" PENCERESİ ---
   const renderOpenModal = (): HTMLElement | null => {
-    if (!match) return null;
-    const state101 = match;
+    const state101 = getActiveMatch();
+    if (!state101) return null;
     const h = state101.hand;
-    const myStatus = h.openStatus[0];
+    const mySeat = getMySeat();
+    const myStatus = h.openStatus[mySeat];
     const tileMap = getHumanTileMap();
 
     const scannedMelds = scanRackMeldsInOrder(
@@ -1755,35 +2512,36 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
           : 'Çift Aç';
     confirmBtn.disabled = !hasSelection;
     confirmBtn.addEventListener('click', () => {
-      if (!match) return;
+      const curMatch = getActiveMatch();
+      if (!curMatch) return;
 
       const preMoveRack = cloneRackSlots(rackSlots);
       captureTurnStartRackIfUnset();
 
       if (openModalMode === 'melds') {
         if (myStatus === 'none') {
-          const res = applyOkey101Action(match, {
+          const action: Okey101Action = {
             type: 'open_melds',
-            seat: 0,
+            seat: mySeat,
             melds: selectedMelds.map((m) => m.tileIds),
             ordered: true,
-          });
-          if (!res.ok) {
+          };
+          // Yerel ön-doğrulama: baraj tutmuyorsa mevcut ıstaka dizilimi bozulmadan iptal edilir
+          const preview = applyOkey101Action(curMatch, action);
+          if (!preview.ok) {
             rackSlots = preMoveRack;
             showNotice(
-              res.error.includes('Geçersiz per')
+              preview.error.includes('Geçersiz per')
                 ? 'Geçersiz per var'
-                : res.error,
+                : preview.error,
             );
             return;
           }
-          // Baraj tutmuyorsa ve elde hâlâ >1 taş varsa (elden bitiş değilse):
-          // açma denemesini anında iptal edip mevcut ıstaka dizilimini hiç bozmadan koru!
-          const remainingAfter = res.state.hand.hands[0];
+          const remainingAfter = preview.state.hand.hands[mySeat];
           const canPotentiallyElden =
             remainingAfter.length === 1 ||
-            res.state.hand.tableMelds.length > selectedMelds.length;
-          if (!res.state.hand.openingMeetsThreshold && !canPotentiallyElden) {
+            preview.state.hand.tableMelds.length > selectedMelds.length;
+          if (!preview.state.hand.openingMeetsThreshold && !canPotentiallyElden) {
             rackSlots = preMoveRack;
             turnStartRackSlots = null;
             activeModal = null;
@@ -1791,13 +2549,46 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
             render();
             return;
           }
-          match = res.state;
-        } else {
-          let cur = match;
+
+          activeModal = null;
+          selectedTileIds = [];
+          dispatchGameAction(action);
+          return;
+        }
+
+        // Per ekleme (birden fazla per seçildiyse sırayla)
+        activeModal = null;
+        selectedTileIds = [];
+        if (roomNode) {
+          void (async () => {
+            for (const m of selectedMelds) {
+              const res = await roomNode!.submitCommand({
+                type: 'game_action',
+                action: {
+                  type: 'add_meld',
+                  seat: mySeat,
+                  tileIds: m.tileIds,
+                  ordered: true,
+                },
+              });
+              if (!res.ok) {
+                rackSlots = preMoveRack;
+                showNotice(
+                  res.error?.includes('Geçersiz per')
+                    ? 'Geçersiz per var'
+                    : res.error ?? 'Per eklenemedi.',
+                );
+                render();
+                return;
+              }
+            }
+          })();
+        } else if (soloMatch) {
+          let cur = soloMatch;
           for (const m of selectedMelds) {
             const res = applyOkey101Action(cur, {
               type: 'add_meld',
-              seat: 0,
+              seat: mySeat,
               tileIds: m.tileIds,
               ordered: true,
             });
@@ -1812,60 +2603,63 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
             }
             cur = res.state;
           }
-          match = cur;
+          soloMatch = cur;
+          syncRackAfterStateChange(false);
+          render();
         }
-      } else {
-        if (myStatus === 'none') {
-          const res = applyOkey101Action(match, {
-            type: 'open_pairs',
-            seat: 0,
-            pairs: selectedPairs.map((p) => p.tileIds),
-          });
-          if (!res.ok) {
-            rackSlots = preMoveRack;
-            showNotice(
-              res.error.includes('geçerli bir çift')
-                ? 'Geçersiz per var'
-                : res.error,
-            );
-            return;
-          }
-          const remainingAfter = res.state.hand.hands[0];
-          const canPotentiallyElden =
-            remainingAfter.length === 1 ||
-            res.state.hand.tableMelds.length > 0;
-          if (!res.state.hand.openingMeetsThreshold && !canPotentiallyElden) {
-            rackSlots = preMoveRack;
-            turnStartRackSlots = null;
-            activeModal = null;
-            showNotice('Baraj tutmuyor');
-            render();
-            return;
-          }
-          match = res.state;
-        } else {
-          const res = applyOkey101Action(match, {
-            type: 'add_pairs',
-            seat: 0,
-            pairs: selectedPairs.map((p) => p.tileIds),
-          });
-          if (!res.ok) {
-            rackSlots = preMoveRack;
-            showNotice(
-              res.error.includes('geçerli bir çift')
-                ? 'Geçersiz per var'
-                : res.error,
-            );
-            return;
-          }
-          match = res.state;
-        }
+        return;
       }
 
-      activeModal = null;
-      selectedTileIds = [];
-      syncRackAfterStateChange(false);
-      render();
+      // Çift aç / Çift ekle
+      if (myStatus === 'none') {
+        const action: Okey101Action = {
+          type: 'open_pairs',
+          seat: mySeat,
+          pairs: selectedPairs.map((p) => p.tileIds),
+        };
+        const preview = applyOkey101Action(curMatch, action);
+        if (!preview.ok) {
+          rackSlots = preMoveRack;
+          showNotice(
+            preview.error.includes('geçerli bir çift')
+              ? 'Geçersiz per var'
+              : preview.error,
+          );
+          return;
+        }
+        const remainingAfter = preview.state.hand.hands[mySeat];
+        const canPotentiallyElden =
+          remainingAfter.length === 1 || preview.state.hand.tableMelds.length > 0;
+        if (!preview.state.hand.openingMeetsThreshold && !canPotentiallyElden) {
+          rackSlots = preMoveRack;
+          turnStartRackSlots = null;
+          activeModal = null;
+          showNotice('Baraj tutmuyor');
+          render();
+          return;
+        }
+        activeModal = null;
+        selectedTileIds = [];
+        dispatchGameAction(action);
+      } else {
+        activeModal = null;
+        selectedTileIds = [];
+        dispatchGameAction(
+          {
+            type: 'add_pairs',
+            seat: mySeat,
+            pairs: selectedPairs.map((p) => p.tileIds),
+          },
+          {
+            onError: (err) => {
+              rackSlots = preMoveRack;
+              showNotice(
+                err.includes('geçerli bir çift') ? 'Geçersiz per var' : err,
+              );
+            },
+          },
+        );
+      }
     });
 
     actions.appendChild(confirmBtn);
@@ -1876,8 +2670,9 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
 
   // --- EL SONU / MAÇ SONU SATIR SATIR AÇIKLAMA EKRANI ---
   const renderHandOrMatchOverModal = (): HTMLElement | null => {
-    if (!match) return null;
-    const h = match.hand;
+    const s = getActiveMatch();
+    if (!s) return null;
+    const h = s.hand;
     if (h.phase !== 'hand_over' && h.phase !== 'match_over') return null;
 
     const isMatchOver = h.phase === 'match_over';
@@ -1887,7 +2682,6 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
     const card = document.createElement('div');
     card.className = 'modal-card modal-card--breakdown';
 
-    const s = match;
     const bd = buildOkey101HandBreakdown({
       hands: s.hand.hands,
       openStatus: s.hand.openStatus,
@@ -1910,6 +2704,7 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
         <div class="breakdown-sub">
           ${winnerName ? `Eli bitiren: <strong>${winnerName}</strong>` : 'Deste bittiği için el kapandı'}
           ${bd.finishMultiplier > 1 ? ` · Bitiş çarpanı: <strong>×${bd.finishMultiplier}</strong>` : ''}
+          ${isMatchOver ? ' · ✓ Maç kaydedildi' : ''}
         </div>
       </div>
     `;
@@ -1966,30 +2761,65 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
     actions.className = 'modal-actions';
 
     if (isMatchOver) {
-      const lobbyBtn = document.createElement('button');
-      lobbyBtn.type = 'button';
-      lobbyBtn.className = 'btn';
-      lobbyBtn.textContent = 'Lobiye Dön';
-      lobbyBtn.addEventListener('click', () => {
-        clearBotTimer();
-        match = null;
-        screen = 'lobby';
-        render();
-      });
+      if (roomNode) {
+        const backLobbyBtn = document.createElement('button');
+        backLobbyBtn.type = 'button';
+        backLobbyBtn.className = 'btn btn--primary';
+        backLobbyBtn.textContent = 'Oda Lobisine Dön';
+        backLobbyBtn.addEventListener('click', () => {
+          void roomNode?.submitCommand({ type: 'return_to_lobby' });
+        });
 
-      const rematchBtn = document.createElement('button');
-      rematchBtn.type = 'button';
-      rematchBtn.className = 'btn btn--primary';
-      rematchBtn.textContent = 'Yeni Maç';
-      rematchBtn.addEventListener('click', startNewMatch);
+        const leaveBtn = document.createElement('button');
+        leaveBtn.type = 'button';
+        leaveBtn.className = 'btn';
+        leaveBtn.textContent = 'Odadan Ayrıl';
+        leaveBtn.addEventListener('click', () => {
+          teardownRoom(true);
+          screen = 'lobby';
+          render();
+        });
 
-      actions.appendChild(lobbyBtn);
-      actions.appendChild(rematchBtn);
+        actions.appendChild(leaveBtn);
+        actions.appendChild(backLobbyBtn);
+      } else {
+        const lobbyBtn = document.createElement('button');
+        lobbyBtn.type = 'button';
+        lobbyBtn.className = 'btn';
+        lobbyBtn.textContent = 'Lobiye Dön';
+        lobbyBtn.addEventListener('click', () => {
+          clearBotTimer();
+          soloMatch = null;
+          screen = 'lobby';
+          render();
+        });
+
+        const rematchBtn = document.createElement('button');
+        rematchBtn.type = 'button';
+        rematchBtn.className = 'btn btn--primary';
+        rematchBtn.textContent = 'Yeni Maç';
+        rematchBtn.addEventListener('click', startNewSoloMatch);
+
+        actions.appendChild(lobbyBtn);
+        actions.appendChild(rematchBtn);
+      }
     } else {
       const nextBtn = document.createElement('button');
       nextBtn.type = 'button';
       nextBtn.className = 'btn btn--primary';
-      nextBtn.textContent = 'Sonraki El';
+      const rs = getRoomState();
+      if (rs) {
+        const connectedHumans = rs.seats.filter(
+          (sl) => sl.controller === 'human' && sl.connected,
+        ).length;
+        const alreadyReady = rs.nextHandReadyPlayerIds.includes(profile.playerId);
+        nextBtn.textContent = alreadyReady
+          ? `Diğerleri bekleniyor (${rs.nextHandReadyPlayerIds.length}/${connectedHumans})`
+          : `Sonraki El (${rs.nextHandReadyPlayerIds.length}/${connectedHumans})`;
+        nextBtn.disabled = alreadyReady;
+      } else {
+        nextBtn.textContent = 'Sonraki El';
+      }
       nextBtn.addEventListener('click', startNextHand);
       actions.appendChild(nextBtn);
     }
@@ -1999,17 +2829,268 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
     return backdrop;
   };
 
+  // --- PROFİL & JSON YEDEK MODALI + İLK GİRİŞ AD SEÇİMİ (MADDE 32) ---
+  const renderFirstNameModal = (): HTMLElement => {
+    const backdrop = document.createElement('div');
+    backdrop.className = 'modal-backdrop';
+
+    const card = document.createElement('div');
+    card.className = 'modal-card modal-card--narrow';
+    card.innerHTML = `
+      <div class="modal-card__head">
+        <h2 class="modal-card__title">101 Okey'e Hoş Geldin</h2>
+      </div>
+      <div class="takeover-note">
+        Kalıcı oyuncu kimliğin oluşturuldu. Masada görünecek adını seç veya mevcut profilini içe aktar:
+      </div>
+    `;
+
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.className = 'settings-text-input';
+    input.placeholder = 'Adın (ör. Ali)';
+    input.maxLength = 18;
+    input.value = profile.displayName === 'Sen' ? '' : profile.displayName;
+    card.appendChild(input);
+
+    const importFileInput = document.createElement('input');
+    importFileInput.type = 'file';
+    importFileInput.accept = '.json,application/json';
+    importFileInput.style.display = 'none';
+    importFileInput.addEventListener('change', () => {
+      const file = importFileInput.files?.[0];
+      if (!file) return;
+      file
+        .text()
+        .then((text) => {
+          const imported = parsePlayerProfileJson(text);
+          profile = imported;
+          savePlayerProfile(profile);
+          prefs = { ...prefs, playerName: profile.displayName };
+          saveUiPreferences(prefs);
+          activeModal = null;
+          showNotice(`"${profile.displayName}" profili yüklendi.`);
+          render();
+          if (initialRoomParam && !roomNode) {
+            connectToRoom(initialRoomParam, false);
+          }
+        })
+        .catch(() => showNotice('Geçersiz profil JSON dosyası.'));
+    });
+    card.appendChild(importFileInput);
+
+    const actions = document.createElement('div');
+    actions.className = 'modal-actions';
+
+    const impBtn = document.createElement('button');
+    impBtn.type = 'button';
+    impBtn.className = 'btn';
+    impBtn.textContent = 'Profil İçe Aktar';
+    impBtn.addEventListener('click', () => importFileInput.click());
+
+    const saveBtn = document.createElement('button');
+    saveBtn.type = 'button';
+    saveBtn.className = 'btn btn--primary';
+    saveBtn.textContent = 'Devam Et';
+    saveBtn.addEventListener('click', () => {
+      const clean = input.value.trim() || 'Oyuncu';
+      profile = updatePlayerDisplayName(clean);
+      prefs = { ...prefs, playerName: profile.displayName };
+      saveUiPreferences(prefs);
+      activeModal = null;
+      render();
+      if (initialRoomParam && !roomNode) {
+        connectToRoom(initialRoomParam, false);
+      }
+    });
+
+    actions.appendChild(impBtn);
+    actions.appendChild(saveBtn);
+    card.appendChild(actions);
+    backdrop.appendChild(card);
+    return backdrop;
+  };
+
+  const renderProfileModal = (): HTMLElement => {
+    const backdrop = document.createElement('div');
+    backdrop.className = 'modal-backdrop';
+    backdrop.addEventListener('click', (e) => {
+      if (e.target === backdrop) {
+        activeModal = null;
+        render();
+      }
+    });
+
+    const card = document.createElement('div');
+    card.className = 'modal-card modal-card--narrow';
+
+    const head = document.createElement('div');
+    head.className = 'modal-card__head';
+    head.innerHTML = `<h2 class="modal-card__title">Profil ve Maç Yedeği</h2>`;
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'btn';
+    closeBtn.textContent = 'Kapat';
+    closeBtn.addEventListener('click', () => {
+      activeModal = null;
+      render();
+    });
+    head.appendChild(closeBtn);
+    card.appendChild(head);
+
+    const meta = document.createElement('div');
+    meta.className = 'profile-meta-row';
+    meta.innerHTML = `
+      <span>Kalıcı Kimlik: <code>${profile.playerId.slice(0, 12)}…</code></span>
+      <strong>${savedMatchCount} kayıtlı maç</strong>
+    `;
+    card.appendChild(meta);
+
+    const nameRow = document.createElement('div');
+    nameRow.className = 'lobby-join-row';
+    const nameInput = document.createElement('input');
+    nameInput.type = 'text';
+    nameInput.className = 'settings-text-input';
+    nameInput.maxLength = 18;
+    nameInput.value = profile.displayName;
+    const renameBtn = document.createElement('button');
+    renameBtn.type = 'button';
+    renameBtn.className = 'btn btn--primary';
+    renameBtn.textContent = 'Adı Kaydet';
+    renameBtn.addEventListener('click', () => {
+      profile = updatePlayerDisplayName(nameInput.value);
+      prefs = { ...prefs, playerName: profile.displayName };
+      saveUiPreferences(prefs);
+      showNotice(`Oyuncu adı "${profile.displayName}" olarak kaydedildi.`);
+      render();
+    });
+    nameRow.appendChild(nameInput);
+    nameRow.appendChild(renameBtn);
+    card.appendChild(nameRow);
+
+    const grid = document.createElement('div');
+    grid.className = 'profile-actions-grid';
+
+    const expProfBtn = document.createElement('button');
+    expProfBtn.type = 'button';
+    expProfBtn.className = 'btn';
+    expProfBtn.textContent = 'Profil Dışa Aktar';
+    expProfBtn.addEventListener('click', () => {
+      downloadJsonFile('okey-101-profil.json', serializePlayerProfile(profile));
+      showNotice('Profil JSON dosyası indirildi.');
+    });
+
+    const profFile = document.createElement('input');
+    profFile.type = 'file';
+    profFile.accept = '.json,application/json';
+    profFile.style.display = 'none';
+    profFile.addEventListener('change', () => {
+      const f = profFile.files?.[0];
+      if (!f) return;
+      f.text()
+        .then((txt) => {
+          profile = parsePlayerProfileJson(txt);
+          savePlayerProfile(profile);
+          prefs = { ...prefs, playerName: profile.displayName };
+          saveUiPreferences(prefs);
+          showNotice(`"${profile.displayName}" profili içe aktarıldı.`);
+          render();
+        })
+        .catch(() => showNotice('Geçersiz profil dosyası.'));
+    });
+
+    const impProfBtn = document.createElement('button');
+    impProfBtn.type = 'button';
+    impProfBtn.className = 'btn';
+    impProfBtn.textContent = 'Profil İçe Aktar';
+    impProfBtn.addEventListener('click', () => profFile.click());
+
+    const expBackupBtn = document.createElement('button');
+    expBackupBtn.type = 'button';
+    expBackupBtn.className = 'btn';
+    expBackupBtn.textContent = 'Yedek İndir (JSON)';
+    expBackupBtn.addEventListener('click', () => {
+      void matchStore.getAllMatchRecords().then((records) => {
+        downloadJsonFile(
+          'okey-101-yedek.json',
+          exportFullBackupJson(profile, records),
+        );
+        showNotice(`${records.length} maçlık JSON yedeği indirildi.`);
+      });
+    });
+
+    const backupFile = document.createElement('input');
+    backupFile.type = 'file';
+    backupFile.accept = '.json,application/json';
+    backupFile.style.display = 'none';
+    backupFile.addEventListener('change', () => {
+      const f = backupFile.files?.[0];
+      if (!f) return;
+      f.text()
+        .then(async (txt) => {
+          const parsed = parseFullBackupJson(txt);
+          if (parsed.profile) {
+            profile = parsed.profile;
+            savePlayerProfile(profile);
+            prefs = { ...prefs, playerName: profile.displayName };
+            saveUiPreferences(prefs);
+          }
+          const res = await matchStore.mergeMatchRecords(parsed.matches);
+          refreshMatchCount();
+          showNotice(
+            `Yedek yüklendi: ${res.added} yeni maç eklendi (${res.skipped} atlandı).`,
+          );
+          render();
+        })
+        .catch(() => showNotice('Geçersiz yedek JSON dosyası.'));
+    });
+
+    const impBackupBtn = document.createElement('button');
+    impBackupBtn.type = 'button';
+    impBackupBtn.className = 'btn';
+    impBackupBtn.textContent = 'Yedek Yükle (JSON)';
+    impBackupBtn.addEventListener('click', () => backupFile.click());
+
+    grid.appendChild(expProfBtn);
+    grid.appendChild(impProfBtn);
+    grid.appendChild(expBackupBtn);
+    grid.appendChild(impBackupBtn);
+    card.appendChild(grid);
+    card.appendChild(profFile);
+    card.appendChild(backupFile);
+
+    backdrop.appendChild(card);
+    return backdrop;
+  };
+
   // --- MENÜ PENCERELERİ (PUAN TABLOSU, AYARLAR, ÇIKIŞ ONAYI) ---
   const renderActiveModal = (): HTMLElement | null => {
+    if (activeModal === 'first-name') {
+      return renderFirstNameModal();
+    }
+
+    if (activeModal === 'profile') {
+      return renderProfileModal();
+    }
+
     if (activeModal === 'settings') {
+      const rs = getRoomState();
+      const locked =
+        screen === 'game' ||
+        (rs !== null &&
+          (rs.phase !== 'lobby' || rs.creatorPlayerId !== profile.playerId));
       return renderSettingsModal({
-        config,
+        config: getActiveConfig(),
         prefs,
-        locked: screen === 'game',
+        locked,
         onConfigChange: (next) => {
           config = next;
           saveLastRuleConfig(config);
-          render();
+          if (roomNode && rs && rs.phase === 'lobby' && rs.creatorPlayerId === profile.playerId) {
+            void roomNode.submitCommand({ type: 'update_config', config: next });
+          } else {
+            render();
+          }
         },
         onPrefsChange: (next) => {
           prefs = next;
@@ -2028,7 +3109,8 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
       return renderOpenModal();
     }
 
-    if (activeModal === 'scores' && match) {
+    const activeMatch = getActiveMatch();
+    if (activeModal === 'scores' && activeMatch) {
       const backdrop = document.createElement('div');
       backdrop.className = 'modal-backdrop';
       backdrop.addEventListener('click', (e) => {
@@ -2057,7 +3139,7 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
 
       const table = document.createElement('table');
       table.className = 'score-table';
-      const hands = match.completedHands;
+      const hands = activeMatch.completedHands;
       table.innerHTML = `
         <thead>
           <tr>
@@ -2082,7 +3164,7 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
           }
           <tr class="score-table__total-row">
             <td><strong>Toplam</strong></td>
-            ${SEATS.map((s) => `<td><strong>${match!.scores[s]}</strong></td>`).join('')}
+            ${SEATS.map((s) => `<td><strong>${activeMatch.scores[s]}</strong></td>`).join('')}
           </tr>
         </tbody>
       `;
@@ -2105,9 +3187,13 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
       card.className = 'modal-card modal-card--narrow';
       card.innerHTML = `
         <div class="modal-card__head">
-          <h2 class="modal-card__title">Masadan Çıkış</h2>
+          <h2 class="modal-card__title">${isMultiplayer() ? 'Odadan Çıkış' : 'Masadan Çıkış'}</h2>
         </div>
-        <div>Oyundan çıkıp lobiye dönmek istediğine emin misin?</div>
+        <div>${
+          isMultiplayer()
+            ? 'Odadan çıkıp ana lobiye dönmek istediğine emin misin?'
+            : 'Oyundan çıkıp lobiye dönmek istediğine emin misin?'
+        }</div>
       `;
 
       const actions = document.createElement('div');
@@ -2128,11 +3214,13 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
       okBtn.textContent = 'Çık';
       okBtn.addEventListener('click', () => {
         clearBotTimer();
-        match = null;
+        soloMatch = null;
+        teardownRoom(true);
         activeModal = null;
         meldPanelSeat = null;
         ambiguousLayoff = null;
         menuOpen = false;
+        votesOpen = false;
         screen = 'lobby';
         render();
       });
@@ -2147,10 +3235,40 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
     return null;
   };
 
+  const copyCurrentRoomLink = (): void => {
+    const rs = getRoomState();
+    const code = rs?.roomCode ?? connectingRoomCode;
+    if (!code) return;
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.set('room', code);
+      url.searchParams.delete('start');
+      const link = url.toString();
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        void navigator.clipboard.writeText(link).then(
+          () => showNotice(`Oda linki kopyalandı (${code}).`),
+          () => showNotice(`Oda kodu: ${code}`),
+        );
+      } else {
+        showNotice(`Oda kodu: ${code}`);
+      }
+    } catch {
+      showNotice(`Oda kodu: ${code}`);
+    }
+  };
+
   const handleStageClick = (): void => {
+    let changed = false;
     if (menuOpen) {
       menuOpen = false;
-      render();
+      changed = true;
+    }
+    if (votesOpen) {
+      votesOpen = false;
+      changed = true;
+    }
+    if (changed) {
+      renderTableAndOverlaysOnly();
     }
   };
   stageCtrl.stage.addEventListener('click', handleStageClick);
@@ -2167,9 +3285,11 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
     overlayLayer.innerHTML = '';
     ensureOverlayNotice();
 
-    const endOverlay = renderHandOrMatchOverModal();
-    if (endOverlay) {
-      overlayLayer.appendChild(endOverlay);
+    if (screen === 'game') {
+      const endOverlay = renderHandOrMatchOverModal();
+      if (endOverlay) {
+        overlayLayer.appendChild(endOverlay);
+      }
     }
 
     const modal = renderActiveModal();
@@ -2180,14 +3300,14 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
 
   const renderTableLayer = (): void => {
     tableLayer.innerHTML = '';
-    if (screen === 'game' && match) {
+    if (screen === 'game' && getActiveMatch()) {
       tableLayer.appendChild(renderTableFelt());
     }
   };
 
   const renderRackLayer = (): void => {
     rackLayer.innerHTML = '';
-    if (screen === 'game' && match) {
+    if (screen === 'game' && getActiveMatch()) {
       rackLayer.appendChild(renderRack());
     }
   };
@@ -2197,13 +3317,16 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
    * sıra çerçevesi ve isim etiketini yerinde günceller (sürükleme kesilmez!).
    */
   const updateRackTurnIndicatorInPlace = (): void => {
-    if (!match) return;
-    const h = match.hand;
+    const m = getActiveMatch();
+    if (!m) return;
+    const h = m.hand;
+    const mySeat = getMySeat();
     const isMyTurn =
+      !isGamePaused() &&
       h.phase !== 'hand_over' &&
       h.phase !== 'match_over' &&
-      h.currentSeat === 0;
-    const isStarter = h.startingSeat === 0;
+      h.currentSeat === mySeat;
+    const isStarter = h.startingSeat === mySeat;
 
     const board = rackLayer.querySelector('.rack-board');
     if (board) {
@@ -2214,15 +3337,15 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
       selfTag.classList.toggle('self-rack-tag--active', isMyTurn);
       selfTag.innerHTML = `
         ${isMyTurn ? '<span class="self-rack-tag__arrow">▶</span>' : ''}
-        <span>${getSeatName(0)}</span>
-        <span class="self-rack-tag__count">${h.hands[0].length}</span>
+        <span>${getSeatName(mySeat)}</span>
+        <span class="self-rack-tag__count">${h.hands[mySeat].length}</span>
         ${isStarter ? `<span class="self-rack-tag__dice" title="Eli başlatan">${DICE_SVG}</span>` : ''}
       `;
     }
   };
 
   const renderTableAndOverlaysOnly = (): void => {
-    if (screen !== 'game' || !match) {
+    if (screen !== 'game' || !getActiveMatch()) {
       render();
       return;
     }
@@ -2236,32 +3359,102 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
   };
 
   const render = (): void => {
-    if (screen === 'lobby' || !match) {
+    const activeMatch = getActiveMatch();
+    if (screen === 'lobby' || !activeMatch) {
       cancelActiveDrag();
       mountedScreenMode = 'lobby';
       stageCtrl.stage.innerHTML = '';
       stageCtrl.stage.appendChild(
         renderLobbyView({
-          config,
+          config: getActiveConfig(),
           prefs,
+          profile,
+          savedMatchCount,
+          roomState: getRoomState(),
+          connectingRoomCode,
+          connectedPeerCount: roomNode?.getConnectedPeerCount() ?? 0,
+          mySeat: roomNode?.getMySeat() ?? null,
+          isRoomFull: roomNode?.isRoomFull() ?? false,
+          eligibleTakeoverSeats: roomNode?.getEligibleTakeoverSeats() ?? [],
           onPlayerNameChange: (name: string) => {
-            prefs = { ...prefs, playerName: name };
+            profile = updatePlayerDisplayName(name);
+            prefs = { ...prefs, playerName: profile.displayName };
             saveUiPreferences(prefs);
             render();
           },
           onTogglePaired: (paired: boolean) => {
-            config = {
-              ...config,
-              okey101: { ...config.okey101, paired },
+            const nextCfg: RuleConfig = {
+              ...getActiveConfig(),
+              okey101: { ...getActiveConfig().okey101, paired },
             };
+            config = nextCfg;
             saveLastRuleConfig(config);
-            render();
+            if (roomNode) {
+              void roomNode.submitCommand({ type: 'update_config', config: nextCfg });
+            } else {
+              render();
+            }
           },
           onOpenSettings: () => {
             activeModal = 'settings';
             render();
           },
-          onStartGame: startNewMatch,
+          onOpenProfileModal: () => {
+            refreshMatchCount();
+            activeModal = 'profile';
+            render();
+          },
+          onStartSoloGame: startNewSoloMatch,
+          onCreateRoom: () => {
+            const code = generateRoomCode();
+            connectToRoom(code, true);
+          },
+          onJoinRoom: (code: string) => {
+            connectToRoom(code, false);
+          },
+          onLeaveRoom: () => {
+            teardownRoom(true);
+            screen = 'lobby';
+            render();
+          },
+          onCopyRoomLink: copyCurrentRoomLink,
+          onToggleReady: (ready: boolean) => {
+            void roomNode?.submitCommand({ type: 'set_ready', ready }).then((res) => {
+              if (!res.ok && res.error) showNotice(res.error);
+            });
+          },
+          onChangeSeat: (targetSeat: SeatIndex) => {
+            void roomNode?.submitCommand({ type: 'change_seat', targetSeat }).then((res) => {
+              if (!res.ok && res.error) showNotice(res.error);
+            });
+          },
+          onRequestTakeover: (seat: SeatIndex) => {
+            if (!roomNode) return;
+            void roomNode
+              .submitCommand({
+                type: 'request_takeover',
+                seat,
+                displayName: profile.displayName,
+                peerId: roomNode.peerId,
+              })
+              .then((res) => {
+                if (!res.ok && res.error) showNotice(res.error);
+              });
+          },
+          onCompleteTakeover: (
+            requestId: string,
+            creditMode: TakeoverCreditMode,
+          ) => {
+            void roomNode
+              ?.submitCommand({
+                type: 'complete_takeover',
+                requestId,
+                creditMode,
+              })
+              .then((res) => {
+                if (!res.ok && res.error) showNotice(res.error);
+              });
+          },
         }),
       );
       stageCtrl.stage.appendChild(overlayLayer);
@@ -2283,16 +3476,23 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
     renderOverlayLayer();
   };
 
-  const urlParams = new URLSearchParams(window.location.search);
-  if (urlParams.get('start') === '1') {
-    startNewMatch();
+  if (quickStartParam) {
+    startNewSoloMatch();
+  } else if (initialRoomParam && profile.nameChosen) {
+    connectToRoom(initialRoomParam, false);
   } else {
     render();
   }
 
   return () => {
     clearBotTimer();
+    clearPauseCountdownTimer();
+    teardownRoom(false);
     cancelActiveDrag();
+    if (typeof document.removeEventListener === 'function') {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    }
+    window.removeEventListener('pagehide', handlePageHide);
     window.removeEventListener('pointermove', handleGlobalPointerMove);
     window.removeEventListener('pointerup', handleGlobalPointerUp);
     window.removeEventListener('pointercancel', handleGlobalPointerCancel);

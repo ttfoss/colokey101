@@ -12,8 +12,12 @@
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {
+    "fake-indexeddb": "^6.2.9",
     "typescript": "^5.8.2",
     "vite": "^6.2.0",
     "vitest": "^3.0.8"
+  },
+  "dependencies": {
+    "peerjs": "^1.5.5"
   }
 }

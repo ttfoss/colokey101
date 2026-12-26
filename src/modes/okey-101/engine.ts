@@ -329,6 +329,82 @@ export function createOkey101Match(
   };
 }
 
+/**
+ * Madde 18: Hiç sağlam kopya yoksa mevcut el iptal edilip
+ * önceki tamamlanmış ellerin puanlarıyla yeniden dağıtılır.
+ */
+export function redealOkey101CurrentHand(
+  state: Okey101MatchState,
+  rng: Rng = Math.random,
+): Okey101MatchState {
+  const scores: [number, number, number, number] = [0, 0, 0, 0];
+  for (const hr of state.completedHands) {
+    for (const seat of SEATS) {
+      scores[seat] += hr.scoresBySeat[seat];
+    }
+  }
+
+  const freshHand = dealHand(
+    state.hand.handNumber,
+    state.hand.dealerSeat,
+    state.config,
+    rng,
+  );
+
+  return {
+    matchId: state.matchId,
+    config: state.config,
+    seatPlayerIds: [
+      state.seatPlayerIds[0],
+      state.seatPlayerIds[1],
+      state.seatPlayerIds[2],
+      state.seatPlayerIds[3],
+    ],
+    scores,
+    hand: freshHand,
+    completedHands: [...state.completedHands],
+    status: 'in_progress',
+    winnerSeats: [],
+  };
+}
+
+/**
+ * Madde 21(a): Puanı devralan oyuncuya koltuğun tüm maç sonucu ve cezaları yazılır.
+ */
+export function updateOkey101SeatPlayerId(
+  state: Okey101MatchState,
+  seat: SeatIndex,
+  newPlayerId: string,
+): Okey101MatchState {
+  const nextSeatPlayerIds = state.seatPlayerIds.map((id, idx) =>
+    idx === seat ? newPlayerId : id,
+  ) as [string, string, string, string];
+
+  const remapPenalties = (
+    list: readonly HandPenaltyRecord[],
+  ): HandPenaltyRecord[] =>
+    list.map((pen) =>
+      pen.seat === seat ? { ...pen, playerId: newPlayerId } : pen,
+    );
+
+  const nextCompletedHands: HandRecord[] = state.completedHands.map((hr) => ({
+    ...hr,
+    penalties: remapPenalties(hr.penalties),
+  }));
+
+  const nextHand: Okey101HandState = {
+    ...state.hand,
+    penalties: remapPenalties(state.hand.penalties),
+  };
+
+  return {
+    ...state,
+    seatPlayerIds: nextSeatPlayerIds,
+    completedHands: nextCompletedHands,
+    hand: nextHand,
+  };
+}
+
 function finalizeHandAndMaybeMatch(
   state: Okey101MatchState,
   updatedHand: Okey101HandState,
