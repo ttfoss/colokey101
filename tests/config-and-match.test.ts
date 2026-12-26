@@ -71,6 +71,7 @@ describe('RuleConfig ve Standart Ayarlar', () => {
     expect(okey101Unpaired.okey101.katlamali).toBe(true);
     expect(okey101Unpaired.okey101.penaltiesEnabled).toBe(true);
     expect(okey101Unpaired.okey101.okeyStolenPenalty).toBe(101);
+    expect(okey101Unpaired.okey101.discardTenFoldPenaltyEnabled).toBe(true);
   });
 
   it('yalnızca ceza ayarları değiştirildiğinde maç yine sıralamaya girer; diğer kural değişimleri sıralama dışı sayılır (Madde 6)', () => {
@@ -81,6 +82,7 @@ describe('RuleConfig ve Standart Ayarlar', () => {
         discardOkeyPenalty: 303,
         discardIslekPenalty: 0,
         okeyStolenPenalty: 505,
+        discardTenFoldPenaltyEnabled: false,
       },
     };
     expect(isStandardRuleConfig(customPenaltiesOnly)).toBe(true);

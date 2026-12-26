@@ -19,6 +19,7 @@ export interface Okey101RuleConfig {
   readonly discardOkeyPenalty: number;
   readonly discardIslekPenalty: number;
   readonly okeyStolenPenalty: number;
+  readonly discardTenFoldPenaltyEnabled: boolean;
   readonly pairOpenMultiplier: number;
   readonly pairWinMultiplier: number;
   readonly okeyWinMultiplier: number;
@@ -51,6 +52,7 @@ export const STANDARD_OKEY_101_CONFIG: Readonly<Okey101RuleConfig> =
     discardOkeyPenalty: 101,
     discardIslekPenalty: 101,
     okeyStolenPenalty: 101,
+    discardTenFoldPenaltyEnabled: true,
     pairOpenMultiplier: 2,
     pairWinMultiplier: 2,
     okeyWinMultiplier: 2,
@@ -72,7 +74,7 @@ export function createStandardRuleConfig(options?: {
 /**
  * Karar #23, #24 ve Madde 6:
  * - Eşli oyun (paired) ve ceza ayarları (penaltiesEnabled, discardOkeyPenalty,
- *   discardIslekPenalty, okeyStolenPenalty) sıralama dışı sayılmaz.
+ *   discardIslekPenalty, okeyStolenPenalty, discardTenFoldPenaltyEnabled) sıralama dışı sayılmaz.
  * - Diğer kurallardan herhangi biri standarttan farklıysa maç sıralama dışı olur.
  */
 export function isStandardRuleConfig(config: RuleConfig): boolean {

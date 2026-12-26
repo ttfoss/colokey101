@@ -25,11 +25,21 @@ export type FinishKind =
   | 'elden_okey_pairs'
   | 'deck_empty';
 
+export type HandPenaltyKind =
+  | 'discard_okey'
+  | 'discard_islek'
+  | 'discard_opened_melds'
+  | 'discard_opened_pairs'
+  | 'discard_laid_off'
+  | 'okey_stolen';
+
 export interface HandPenaltyRecord {
   readonly seat: SeatIndex;
   readonly playerId: string;
-  readonly kind: 'discard_okey' | 'discard_islek' | 'okey_stolen';
+  readonly kind: HandPenaltyKind;
   readonly points: number;
+  readonly tileNumber?: number;
+  readonly multiplier?: 10 | 20;
 }
 
 export interface HandRecord {

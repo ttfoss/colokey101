@@ -35,6 +35,12 @@ export interface Okey101BotView {
   readonly okeySpec: OkeySpec;
   readonly drawPileCount: number;
   readonly leftDiscardTop: Tile | null;
+  readonly discardPiles: readonly [
+    readonly Tile[],
+    readonly Tile[],
+    readonly Tile[],
+    readonly Tile[],
+  ];
   readonly openStatus: readonly [
     PlayerOpenStatus,
     PlayerOpenStatus,
@@ -68,6 +74,7 @@ export function extractOkey101BotView(
     okeySpec: state.hand.okeySpec,
     drawPileCount: state.hand.drawPile.length,
     leftDiscardTop: leftPile.length > 0 ? leftPile[leftPile.length - 1]! : null,
+    discardPiles: state.hand.discardPiles,
     openStatus: state.hand.openStatus,
     myOpenStatus: state.hand.openStatus[seat],
     tableMelds: state.hand.tableMelds,
@@ -428,6 +435,87 @@ function tileHandKeepScore(
   return score;
 }
 
+/**
+ * Yandan alınan taşta 10 kat / 20 kat cezası (ve işlek taş riski) hesabı.
+ * Yalnızca açık masa bilgisi (atılan taşlar, açık perler, gösterge) ve kendi eli kullanılır.
+ */
+function estimateDiscardPenaltyRisk(
+  tile: Tile,
+  view: Okey101BotView,
+  isIslek: boolean,
+): number {
+  const { hand, okeySpec, openStatus, seat, tableMelds, tablePairs, discardPiles, indicator, config } = view;
+  const cfg = config.okey101;
+  if (!cfg.penaltiesEnabled) return 0;
+
+  const r = resolveTile(tile, okeySpec);
+  if (r.isOkey) return cfg.discardOkeyPenalty * 10;
+
+  const num = r.number;
+
+  // 10 kat kuralı kapalıysa yalnızca işlek taş sabit ceza riski taşır
+  if (!cfg.discardTenFoldPenaltyEnabled) {
+    return isIslek ? cfg.discardIslekPenalty : 0;
+  }
+
+  // Masada ve atılanlarda + kendi elimde görünen taşların sayım haritası (açık bilgi + kendi el)
+  const visibleCounts = new Map<string, number>();
+  const addVis = (t: Tile) => {
+    const rt = resolveTile(t, okeySpec);
+    if (!rt.isOkey) {
+      const k = `${rt.color}:${rt.number}`;
+      visibleCounts.set(k, (visibleCounts.get(k) ?? 0) + 1);
+    }
+  };
+  addVis(indicator);
+  for (const pile of discardPiles) {
+    for (const t of pile) addVis(t);
+  }
+  for (const m of tableMelds) {
+    for (const s of m.slots) addVis(s.tile);
+  }
+  for (const p of tablePairs) {
+    addVis(p.tiles[0]);
+    addVis(p.tiles[1]);
+  }
+  for (const t of hand) addVis(t);
+
+  // Eğer taş zaten masada işlekse: alınıp işlenirse num*10, alınmazsa discardIslekPenalty
+  if (isIslek) {
+    const layoffPenalty = num * 10;
+    const islekPenalty = cfg.discardIslekPenalty;
+    return Math.max(layoffPenalty, islekPenalty) + num * 4;
+  }
+
+  // Sıradaki oyuncu henüz açmadıysa, attığımız taşla ilk kez açarsa (10x) veya çift açarsa (20x) ceza yeriz!
+  const nextPlayerSeat = ((seat + 1) % 4) as SeatIndex;
+  if (openStatus[nextPlayerSeat] === 'none') {
+    const exactSeen = visibleCounts.get(`${r.color}:${num}`) ?? 1;
+    // Diğer kopyası görülmediyse sıradaki oyuncunun çift açma (20x) riski vardır
+    const unseenTwin = Math.max(0, 2 - exactSeen);
+
+    // Komşu (seri) ve aynı sayı farklı renk (grup) canlı taş sayısı
+    let liveNeighbors = 0;
+    const adjNums = [num - 1, num + 1].filter((n) => n >= 1 && n <= 13);
+    if (cfg.allowWrap12131 && num === 13) adjNums.push(1);
+    if (cfg.allowWrap12131 && num === 1) adjNums.push(13);
+    for (const an of adjNums) {
+      const seen = visibleCounts.get(`${r.color}:${an}`) ?? 0;
+      if (seen < 2) liveNeighbors += 2 - seen;
+    }
+    for (const c of TILE_COLORS) {
+      if (c === r.color) continue;
+      const seen = visibleCounts.get(`${c}:${num}`) ?? 0;
+      if (seen < 2) liveNeighbors += (2 - seen) * 0.7;
+    }
+
+    // Yüksek sayılı ve canlı (diğer kopyası/komşusu çıkmamış) taşları açmamış oyuncuya atmak çok risklidir
+    return num * (2.6 + unseenTwin * 1.8 + liveNeighbors * 0.35);
+  }
+
+  return 0;
+}
+
 function chooseSafeDiscardTile(view: Okey101BotView): Tile {
   const { hand, tableMelds, tablePairs, okeySpec, config, myOpenStatus } = view;
   const allowWrap = config.okey101.allowWrap12131;
@@ -448,7 +536,7 @@ function chooseSafeDiscardTile(view: Okey101BotView): Tile {
     }
   }
 
-  // Öncelik: 1) Ceza yemeyen güvenli taşlar, 2) İşlek taşlar (mecbursa), 3) Gerçek okey (son çare)
+  // Öncelik: 1) Ceza yemeyen güvenli taşlar, 2) İşlek taşlar (mecbursa düşük sayılısı), 3) Gerçek okey (son çare)
   const pool =
     safeTiles.length > 0
       ? safeTiles
@@ -456,14 +544,17 @@ function chooseSafeDiscardTile(view: Okey101BotView): Tile {
         ? islekTiles
         : okeyTiles;
 
+  const isIslekPool = safeTiles.length === 0 && islekTiles.length > 0;
   const isAlreadyOpen = myOpenStatus !== 'none';
   let bestToDiscard = pool[0]!;
-  let lowestKeep = Number.POSITIVE_INFINITY;
+  let lowestCost = Number.POSITIVE_INFINITY;
 
   for (const t of pool) {
     const keep = tileHandKeepScore(t, hand, okeySpec, isAlreadyOpen);
-    if (keep < lowestKeep) {
-      lowestKeep = keep;
+    const risk = estimateDiscardPenaltyRisk(t, view, isIslekPool);
+    const totalDiscardCost = keep + risk;
+    if (totalDiscardCost < lowestCost) {
+      lowestCost = totalDiscardCost;
       bestToDiscard = t;
     }
   }

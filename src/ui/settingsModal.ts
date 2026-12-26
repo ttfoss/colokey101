@@ -223,6 +223,9 @@ export function renderSettingsModal(
   addToggleField('Çift işleme açık', c.pairLayoffEnabled, (v) =>
     update101({ pairLayoffEnabled: v }),
   );
+  addToggleField('Yandan alınan taşta 10 kat / 20 kat cezası', c.discardTenFoldPenaltyEnabled, (v) =>
+    update101({ discardTenFoldPenaltyEnabled: v }),
+  );
 
   // Madde 4: Ceza ayarları yalnızca "-" ve "+" düğmeleriyle 101'er artar/azalır (Kapalı, 101 .. 1010)
   const addPenaltyStepper = (

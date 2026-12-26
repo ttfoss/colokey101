@@ -23,6 +23,19 @@ export type PlayerOpenStatus = 'none' | 'melds' | 'pairs';
 
 export type TurnDrawSource = 'initial' | 'deck' | 'discard';
 
+export type DiscardTileUsageKind =
+  | 'none'
+  | 'opened_melds'
+  | 'opened_pairs'
+  | 'laid_off';
+
+export interface PendingDiscardPenalty {
+  readonly discarderSeat: SeatIndex;
+  readonly tileId: number;
+  readonly tileNumber: number;
+  readonly wasIslekOnTable: boolean;
+}
+
 export interface TableMeld {
   readonly id: number;
   readonly ownerSeat: SeatIndex;
@@ -101,6 +114,8 @@ export interface Okey101HandState {
   readonly cancelledDiscardThisTurn: boolean;
   readonly mustUseTileId: number | null;
   readonly usedDiscardTile: boolean;
+  readonly usedDiscardKind: DiscardTileUsageKind;
+  readonly pendingDiscardPenalty: PendingDiscardPenalty | null;
   readonly openedThisTurn: boolean;
   readonly turnOwnMeldsCount: number;
   readonly turnOpenedMeldPoints: number;

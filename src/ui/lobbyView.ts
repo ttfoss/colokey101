@@ -115,7 +115,7 @@ export function renderLobbyView(params: RenderLobbyParams): HTMLDivElement {
     `El sayısı: ${config.okey101.totalHands} el (${isPaired ? 'Eşli' : 'Eşsiz'})`,
     `Açış barajı: ${config.okey101.minOpenPoints} puan / ${config.okey101.minOpenPairs} çift · Katlamalı: ${config.okey101.katlamali ? 'Açık' : 'Kapalı'}`,
     `12-13-1 serisi: ${config.okey101.allowWrap12131 ? 'Açık' : 'Kapalı'} · Çift işleme: ${config.okey101.pairLayoffEnabled ? 'Açık' : 'Kapalı'}`,
-    `Cezalar: İşlek ${fmtPen(config.okey101.discardIslekPenalty)}, Okey atma ${fmtPen(config.okey101.discardOkeyPenalty)}, Okey çaldırma ${fmtPen(config.okey101.okeyStolenPenalty)}`,
+    `Cezalar: İşlek ${fmtPen(config.okey101.discardIslekPenalty)}, Okey atma ${fmtPen(config.okey101.discardOkeyPenalty)}, Okey çaldırma ${fmtPen(config.okey101.okeyStolenPenalty)} · 10×/20×: ${config.okey101.discardTenFoldPenaltyEnabled ? 'Açık' : 'Kapalı'}`,
     `Taş işareti: ${prefs.labelMode === 'letters' ? 'Harf (A/B/C/D)' : 'Sembol (▲/●/■/★)'}`,
   ];
   summaryList.innerHTML = items.map((t) => `<li>${t}</li>`).join('');

@@ -2,6 +2,7 @@ import { RuleConfig, createStandardRuleConfig } from '../../config/ruleConfig';
 import {
   isRealOkey,
   prepareDeck,
+  resolveTile,
   validateMeld,
   validatePair,
 } from '../../core';
@@ -26,11 +27,13 @@ import {
   tryTakeOkeyFromPair,
 } from './table';
 import {
+  DiscardTileUsageKind,
   Okey101Action,
   Okey101ActionResult,
   Okey101HandState,
   Okey101MatchState,
   Okey101TurnSnapshot,
+  PendingDiscardPenalty,
   TableMeld,
   TablePair,
 } from './types';
@@ -117,12 +120,90 @@ function restoreFromSnapshot(
     highestMeldOpen: snap.highestMeldOpen,
     highestPairOpen: snap.highestPairOpen,
     usedDiscardTile: false,
+    usedDiscardKind: 'none',
     openedThisTurn: false,
     turnOwnMeldsCount: 0,
     turnOpenedMeldPoints: 0,
     turnOpenedPairsCount: 0,
     openingMeetsThreshold: false,
   };
+}
+
+function computeNextUsedDiscardKind(
+  hand: Okey101HandState,
+  usedInThisAction: boolean,
+  actionKind: DiscardTileUsageKind,
+): DiscardTileUsageKind {
+  if (!usedInThisAction || actionKind === 'none') return hand.usedDiscardKind;
+  if (hand.usedDiscardKind !== 'none') return hand.usedDiscardKind;
+  return actionKind;
+}
+
+/**
+ * Yandan alınan taş cezası (10 kat / 20 kat veya işlek taş):
+ * Aynı taş için yalnızca tek ceza yazılır ve sıradaki oyuncunun turu bitince kesinleşir.
+ */
+function resolvePendingDiscardPenalty(
+  state: Okey101MatchState,
+  hand: Okey101HandState,
+): HandPenaltyRecord | null {
+  const pending = hand.pendingDiscardPenalty;
+  if (!pending) return null;
+
+  const cfg = state.config.okey101;
+  if (!cfg.penaltiesEnabled) return null;
+
+  const tookPendingTile =
+    hand.turnDrawSource === 'discard' &&
+    hand.mustUseTileId === pending.tileId &&
+    hand.usedDiscardTile;
+
+  if (cfg.discardTenFoldPenaltyEnabled && tookPendingTile) {
+    if (hand.usedDiscardKind === 'opened_pairs') {
+      const points = pending.tileNumber * 20;
+      return {
+        seat: pending.discarderSeat,
+        playerId: state.seatPlayerIds[pending.discarderSeat],
+        kind: 'discard_opened_pairs',
+        points,
+        tileNumber: pending.tileNumber,
+        multiplier: 20,
+      };
+    }
+    if (hand.usedDiscardKind === 'opened_melds') {
+      const points = pending.tileNumber * 10;
+      return {
+        seat: pending.discarderSeat,
+        playerId: state.seatPlayerIds[pending.discarderSeat],
+        kind: 'discard_opened_melds',
+        points,
+        tileNumber: pending.tileNumber,
+        multiplier: 10,
+      };
+    }
+    if (hand.usedDiscardKind === 'laid_off') {
+      const points = pending.tileNumber * 10;
+      return {
+        seat: pending.discarderSeat,
+        playerId: state.seatPlayerIds[pending.discarderSeat],
+        kind: 'discard_laid_off',
+        points,
+        tileNumber: pending.tileNumber,
+        multiplier: 10,
+      };
+    }
+  }
+
+  if (pending.wasIslekOnTable && cfg.discardIslekPenalty > 0) {
+    return {
+      seat: pending.discarderSeat,
+      playerId: state.seatPlayerIds[pending.discarderSeat],
+      kind: 'discard_islek',
+      points: cfg.discardIslekPenalty,
+    };
+  }
+
+  return null;
 }
 
 export function getRequiredMeldOpenPoints(
@@ -196,6 +277,8 @@ function dealHand(
     cancelledDiscardThisTurn: false,
     mustUseTileId: null,
     usedDiscardTile: false,
+    usedDiscardKind: 'none',
+    pendingDiscardPenalty: null,
     openedThisTurn: false,
     turnOwnMeldsCount: 0,
     turnOpenedMeldPoints: 0,
@@ -294,6 +377,8 @@ function finalizeHandAndMaybeMatch(
     turnDrawSource: null,
     mustUseTileId: null,
     usedDiscardTile: false,
+    usedDiscardKind: 'none',
+    pendingDiscardPenalty: null,
     openedThisTurn: false,
     turnOwnMeldsCount: 0,
     turnOpenedMeldPoints: 0,
@@ -434,10 +519,18 @@ function executeFinish(
     i === seat ? [] : h,
   ) as unknown as Okey101HandState['hands'];
 
-  // Karar #10: Bitiş taşı olarak okey veya işlek taş atmak ceza değildir.
+  // Sıradaki oyuncunun turu el bitirişiyle tamamlanıyor: önceki atanın bekleyen cezası kesinleşir.
+  // Bitiş taşı olarak atılan taş ise ceza almaz.
+  const settledPrevPenalty = resolvePendingDiscardPenalty(state, hand);
+  const finalPenalties: HandPenaltyRecord[] = settledPrevPenalty
+    ? [...hand.penalties, settledPrevPenalty]
+    : [...hand.penalties];
+
   const updatedHand: Okey101HandState = {
     ...hand,
     hands: newHands,
+    penalties: finalPenalties,
+    pendingDiscardPenalty: null,
     finishTile,
   };
 
@@ -512,6 +605,7 @@ export function applyOkey101Action(
       turnDrawSource: 'deck',
       mustUseTileId: null,
       usedDiscardTile: false,
+      usedDiscardKind: 'none',
       openedThisTurn: false,
       turnOwnMeldsCount: 0,
       turnOpenedMeldPoints: 0,
@@ -566,6 +660,7 @@ export function applyOkey101Action(
       turnDrawSource: 'discard',
       mustUseTileId: drawn.id,
       usedDiscardTile: false,
+      usedDiscardKind: 'none',
       openedThisTurn: false,
       turnOwnMeldsCount: 0,
       turnOpenedMeldPoints: 0,
@@ -639,6 +734,7 @@ export function applyOkey101Action(
       cancelledDiscardThisTurn: true,
       mustUseTileId: null,
       usedDiscardTile: false,
+      usedDiscardKind: 'none',
       preDiscardDrawSnapshot: null,
     };
 
@@ -706,9 +802,14 @@ export function applyOkey101Action(
 
     const requiredPoints = getRequiredMeldOpenPoints(hand, config);
     const meetsThreshold = totalPoints >= requiredPoints;
-    const usedDiscardTile =
-      hand.usedDiscardTile ||
-      (hand.mustUseTileId !== null && resolvedHand.idSet.has(hand.mustUseTileId));
+    const usedInThisAction =
+      hand.mustUseTileId !== null && resolvedHand.idSet.has(hand.mustUseTileId);
+    const usedDiscardTile = hand.usedDiscardTile || usedInThisAction;
+    const usedDiscardKind = computeNextUsedDiscardKind(
+      hand,
+      usedInThisAction,
+      'opened_melds',
+    );
 
     const newHands = hand.hands.map((h, i) =>
       i === seat ? resolvedHand.remaining : h,
@@ -738,6 +839,7 @@ export function applyOkey101Action(
           turnOpenedMeldPoints: totalPoints,
           openingMeetsThreshold: meetsThreshold,
           usedDiscardTile,
+          usedDiscardKind,
         },
       },
     };
@@ -793,9 +895,14 @@ export function applyOkey101Action(
 
     const requiredPairs = getRequiredPairOpenCount(hand, config);
     const meetsThreshold = newPairs.length >= requiredPairs;
-    const usedDiscardTile =
-      hand.usedDiscardTile ||
-      (hand.mustUseTileId !== null && resolvedHand.idSet.has(hand.mustUseTileId));
+    const usedInThisAction =
+      hand.mustUseTileId !== null && resolvedHand.idSet.has(hand.mustUseTileId);
+    const usedDiscardTile = hand.usedDiscardTile || usedInThisAction;
+    const usedDiscardKind = computeNextUsedDiscardKind(
+      hand,
+      usedInThisAction,
+      'opened_pairs',
+    );
 
     const newHands = hand.hands.map((h, i) =>
       i === seat ? resolvedHand.remaining : h,
@@ -825,6 +932,7 @@ export function applyOkey101Action(
           turnOpenedPairsCount: newPairs.length,
           openingMeetsThreshold: meetsThreshold,
           usedDiscardTile,
+          usedDiscardKind,
         },
       },
     };
@@ -879,9 +987,14 @@ export function applyOkey101Action(
       i === seat ? resolvedHand.remaining : h,
     ) as unknown as Okey101HandState['hands'];
 
-    const usedDiscardTile =
-      hand.usedDiscardTile ||
-      (hand.mustUseTileId !== null && resolvedHand.idSet.has(hand.mustUseTileId));
+    const usedInThisAction =
+      hand.mustUseTileId !== null && resolvedHand.idSet.has(hand.mustUseTileId);
+    const usedDiscardTile = hand.usedDiscardTile || usedInThisAction;
+    const usedDiscardKind = computeNextUsedDiscardKind(
+      hand,
+      usedInThisAction,
+      hand.openedThisTurn ? 'opened_melds' : 'none',
+    );
 
     const updatedTurnPoints = hand.openedThisTurn
       ? hand.turnOpenedMeldPoints + val.points
@@ -911,6 +1024,7 @@ export function applyOkey101Action(
           turnOpenedMeldPoints: updatedTurnPoints,
           openingMeetsThreshold: updatedMeetsThreshold,
           usedDiscardTile,
+          usedDiscardKind,
         },
       },
     };
@@ -975,9 +1089,14 @@ export function applyOkey101Action(
       i === seat ? resolvedHand.remaining : h,
     ) as unknown as Okey101HandState['hands'];
 
-    const usedDiscardTile =
-      hand.usedDiscardTile ||
-      (hand.mustUseTileId !== null && resolvedHand.idSet.has(hand.mustUseTileId));
+    const usedInThisAction =
+      hand.mustUseTileId !== null && resolvedHand.idSet.has(hand.mustUseTileId);
+    const usedDiscardTile = hand.usedDiscardTile || usedInThisAction;
+    const usedDiscardKind = computeNextUsedDiscardKind(
+      hand,
+      usedInThisAction,
+      hand.openedThisTurn ? 'opened_pairs' : 'none',
+    );
 
     const updatedTurnPairs = hand.openedThisTurn
       ? hand.turnOpenedPairsCount + newPairs.length
@@ -1007,6 +1126,7 @@ export function applyOkey101Action(
           turnOpenedPairsCount: updatedTurnPairs,
           openingMeetsThreshold: updatedMeetsThreshold,
           usedDiscardTile,
+          usedDiscardKind,
         },
       },
     };
@@ -1060,9 +1180,14 @@ export function applyOkey101Action(
     const newHands = hand.hands.map((h, i) =>
       i === seat ? resolvedHand.remaining : h,
     ) as unknown as Okey101HandState['hands'];
-    const usedDiscardTile =
-      hand.usedDiscardTile ||
-      (hand.mustUseTileId !== null && resolvedHand.idSet.has(hand.mustUseTileId));
+    const usedInThisAction =
+      hand.mustUseTileId !== null && resolvedHand.idSet.has(hand.mustUseTileId);
+    const usedDiscardTile = hand.usedDiscardTile || usedInThisAction;
+    const usedDiscardKind = computeNextUsedDiscardKind(
+      hand,
+      usedInThisAction,
+      'laid_off',
+    );
 
     const nextPlacedBySeat: Record<number, SeatIndex> = {
       ...hand.tilePlacedBySeat,
@@ -1079,6 +1204,7 @@ export function applyOkey101Action(
           tableMelds: updatedTableMelds,
           tilePlacedBySeat: nextPlacedBySeat,
           usedDiscardTile,
+          usedDiscardKind,
         },
       },
     };
@@ -1142,9 +1268,14 @@ export function applyOkey101Action(
     const newHands = hand.hands.map((h, i) =>
       i === seat ? resolvedHand.remaining : h,
     ) as unknown as Okey101HandState['hands'];
-    const usedDiscardTile =
-      hand.usedDiscardTile ||
-      (hand.mustUseTileId !== null && resolvedHand.idSet.has(hand.mustUseTileId));
+    const usedInThisAction =
+      hand.mustUseTileId !== null && resolvedHand.idSet.has(hand.mustUseTileId);
+    const usedDiscardTile = hand.usedDiscardTile || usedInThisAction;
+    const usedDiscardKind = computeNextUsedDiscardKind(
+      hand,
+      usedInThisAction,
+      'laid_off',
+    );
 
     const nextPlacedBySeat: Record<number, SeatIndex> = {
       ...hand.tilePlacedBySeat,
@@ -1163,6 +1294,7 @@ export function applyOkey101Action(
           tilePlacedBySeat: nextPlacedBySeat,
           nextTableId: hand.nextTableId + 1,
           usedDiscardTile,
+          usedDiscardKind,
         },
       },
     };
@@ -1209,9 +1341,14 @@ export function applyOkey101Action(
     const newHands = hand.hands.map((h, i) =>
       i === seat ? newPlayerHand : h,
     ) as unknown as Okey101HandState['hands'];
-    const usedDiscardTile =
-      hand.usedDiscardTile ||
-      (hand.mustUseTileId !== null && tile.id === hand.mustUseTileId);
+    const usedInThisAction =
+      hand.mustUseTileId !== null && tile.id === hand.mustUseTileId;
+    const usedDiscardTile = hand.usedDiscardTile || usedInThisAction;
+    const usedDiscardKind = computeNextUsedDiscardKind(
+      hand,
+      usedInThisAction,
+      'laid_off',
+    );
 
     const placerSeat: SeatIndex =
       hand.tilePlacedBySeat[takeResult.takenOkey.id] ?? targetMeld.ownerSeat;
@@ -1249,6 +1386,7 @@ export function applyOkey101Action(
           tilePlacedBySeat: nextPlacedBySeat,
           penalties: nextPenalties,
           usedDiscardTile,
+          usedDiscardKind,
         },
       },
     };
@@ -1290,9 +1428,14 @@ export function applyOkey101Action(
     const newHands = hand.hands.map((h, i) =>
       i === seat ? newPlayerHand : h,
     ) as unknown as Okey101HandState['hands'];
-    const usedDiscardTile =
-      hand.usedDiscardTile ||
-      (hand.mustUseTileId !== null && tile.id === hand.mustUseTileId);
+    const usedInThisAction =
+      hand.mustUseTileId !== null && tile.id === hand.mustUseTileId;
+    const usedDiscardTile = hand.usedDiscardTile || usedInThisAction;
+    const usedDiscardKind = computeNextUsedDiscardKind(
+      hand,
+      usedInThisAction,
+      'laid_off',
+    );
 
     const placerSeat: SeatIndex =
       hand.tilePlacedBySeat[takeResult.takenOkey.id] ?? targetPair.ownerSeat;
@@ -1330,6 +1473,7 @@ export function applyOkey101Action(
           tilePlacedBySeat: nextPlacedBySeat,
           penalties: nextPenalties,
           usedDiscardTile,
+          usedDiscardKind,
         },
       },
     };
@@ -1402,34 +1546,62 @@ export function applyOkey101Action(
       }
     }
 
-    // Karar #10: Okey veya işlek taş atma cezası (ayardaki tutar aynen eklenir, çifte ceza yok)
+    // 1) Önceki oyuncunun bekleyen yandan taş cezasını bu tur bittiği için kesinleştir
     const newPenalties: HandPenaltyRecord[] = [...hand.penalties];
-    if (config.okey101.penaltiesEnabled) {
-      if (isRealOkey(tile, hand.okeySpec)) {
-        if (config.okey101.discardOkeyPenalty > 0) {
-          newPenalties.push({
-            seat,
-            playerId: state.seatPlayerIds[seat],
-            kind: 'discard_okey',
-            points: config.okey101.discardOkeyPenalty,
-          });
-        }
-      } else if (
-        config.okey101.discardIslekPenalty > 0 &&
-        isTileIslekOnTable(
-          tile,
-          hand.tableMelds,
-          hand.tablePairs,
-          hand.okeySpec,
-          config.okey101.allowWrap12131,
-        )
-      ) {
+    const settledPrevPenalty = resolvePendingDiscardPenalty(state, hand);
+    if (settledPrevPenalty) {
+      newPenalties.push(settledPrevPenalty);
+    }
+
+    // 2) Bu tur atılan taşın cezasını değerlendir:
+    // - Gerçek okey: 10 kat uygulanmaz, okey atma cezası hemen yazılır.
+    // - 10 kat kuralı kapalıysa veya deste bittiği için sıradaki oynamayacaksa: işlekse işlek taş cezası hemen yazılır.
+    // - 10 kat kuralı açıksa ve oyun devam ediyorsa: ceza sıradaki oyuncunun turu bitince kesinleşmek üzere bekletilir.
+    let nextPendingDiscardPenalty: PendingDiscardPenalty | null = null;
+    const endsImmediatelyByEmptyDeck = hand.drawPile.length === 0;
+
+    if (isRealOkey(tile, hand.okeySpec)) {
+      if (config.okey101.penaltiesEnabled && config.okey101.discardOkeyPenalty > 0) {
         newPenalties.push({
           seat,
           playerId: state.seatPlayerIds[seat],
-          kind: 'discard_islek',
-          points: config.okey101.discardIslekPenalty,
+          kind: 'discard_okey',
+          points: config.okey101.discardOkeyPenalty,
         });
+      }
+    } else {
+      const resolvedTile = resolveTile(tile, hand.okeySpec);
+      const tileNumber = resolvedTile.isOkey
+        ? hand.okeySpec.number
+        : resolvedTile.number;
+      const wasIslek = isTileIslekOnTable(
+        tile,
+        hand.tableMelds,
+        hand.tablePairs,
+        hand.okeySpec,
+        config.okey101.allowWrap12131,
+      );
+
+      if (!config.okey101.discardTenFoldPenaltyEnabled || endsImmediatelyByEmptyDeck) {
+        if (
+          config.okey101.penaltiesEnabled &&
+          config.okey101.discardIslekPenalty > 0 &&
+          wasIslek
+        ) {
+          newPenalties.push({
+            seat,
+            playerId: state.seatPlayerIds[seat],
+            kind: 'discard_islek',
+            points: config.okey101.discardIslekPenalty,
+          });
+        }
+      } else {
+        nextPendingDiscardPenalty = {
+          discarderSeat: seat,
+          tileId: tile.id,
+          tileNumber,
+          wasIslekOnTable: wasIslek,
+        };
       }
     }
 
@@ -1447,10 +1619,11 @@ export function applyOkey101Action(
       highestMeldOpen: nextHighestMeldOpen,
       highestPairOpen: nextHighestPairOpen,
       penalties: newPenalties,
+      pendingDiscardPenalty: nextPendingDiscardPenalty,
     };
 
     // Karar #14: Destedeki son taşı çeken oyuncu taşını attığında el hemen biter.
-    if (hand.drawPile.length === 0) {
+    if (endsImmediatelyByEmptyDeck) {
       return {
         ok: true,
         state: finalizeHandAndMaybeMatch(
@@ -1474,6 +1647,7 @@ export function applyOkey101Action(
           cancelledDiscardThisTurn: false,
           mustUseTileId: null,
           usedDiscardTile: false,
+          usedDiscardKind: 'none',
           openedThisTurn: false,
           turnOwnMeldsCount: 0,
           turnOpenedMeldPoints: 0,

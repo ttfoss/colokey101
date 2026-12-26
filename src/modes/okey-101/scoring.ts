@@ -371,12 +371,26 @@ export function buildOkey101HandBreakdown(
     }
 
     for (const pen of seatPenalties) {
-      const penLabel =
-        pen.kind === 'discard_okey'
-          ? 'Ceza: Okey attı'
-          : pen.kind === 'okey_stolen'
-            ? 'Ceza: Okey çaldırdı'
-            : 'Ceza: İşlek taş attı';
+      let penLabel: string;
+      if (pen.kind === 'discard_okey') {
+        penLabel = 'Ceza: Okey attı';
+      } else if (pen.kind === 'okey_stolen') {
+        penLabel = 'Ceza: Okey çaldırdı';
+      } else if (pen.kind === 'discard_opened_melds') {
+        const n = pen.tileNumber ?? Math.round(pen.points / 10);
+        const m = pen.multiplier ?? 10;
+        penLabel = `Attığın ${n} ile açıldı: ${n} x ${m} = ${pen.points}`;
+      } else if (pen.kind === 'discard_opened_pairs') {
+        const n = pen.tileNumber ?? Math.round(pen.points / 20);
+        const m = pen.multiplier ?? 20;
+        penLabel = `Attığın ${n} ile çift açıldı: ${n} x ${m} = ${pen.points}`;
+      } else if (pen.kind === 'discard_laid_off') {
+        const n = pen.tileNumber ?? Math.round(pen.points / 10);
+        const m = pen.multiplier ?? 10;
+        penLabel = `Attığın ${n} masaya işlendi: ${n} x ${m} = ${pen.points}`;
+      } else {
+        penLabel = 'Ceza: İşlek taş attı';
+      }
       lines.push({
         label: penLabel,
         amount: fmtSigned(pen.points),
