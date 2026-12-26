@@ -64,6 +64,40 @@ describe('Istaka "Diz" Mantığı ve Blok Çıkarma', () => {
     expect(placed).toEqual([1, 2, 3, 10, 11, 12, 13, 20, 21, 22, 30, 31]);
   });
 
+  it('boş yer varken Diz diğer hiçbir taşın konumunu değiştirmez', () => {
+    const slots = createEmptyRackSlots();
+    // Üst satırda dokunulmayan bloklar: [100,101] (0..1) ve [102,103] (6..7)
+    // Seçilecek 3 taş farklı yerlerde: 201 (col 3), 202 (satır 1 col 2), 203 (satır 1 col 9)
+    // Alt satırda dokunulmayan blok: [300,301,302] (satır 1 col 4..6)
+    slots[0] = 100;
+    slots[1] = 101;
+    slots[3] = 201;
+    slots[6] = 102;
+    slots[7] = 103;
+    slots[RACK_COLS + 2] = 202;
+    slots[RACK_COLS + 4] = 300;
+    slots[RACK_COLS + 5] = 301;
+    slots[RACK_COLS + 6] = 302;
+    slots[RACK_COLS + 9] = 203;
+
+    const next = groupTilesBySelectionOrder(slots, [201, 202, 203]);
+
+    // Dokunulmayan TÜM taşlar tam eski yuvalarında kalmalı!
+    expect(next[0]).toBe(100);
+    expect(next[1]).toBe(101);
+    expect(next[6]).toBe(102);
+    expect(next[7]).toBe(103);
+    expect(next[RACK_COLS + 4]).toBe(300);
+    expect(next[RACK_COLS + 5]).toBe(301);
+    expect(next[RACK_COLS + 6]).toBe(302);
+
+    // Yeni blok tam [201, 202, 203] sırasıyla yan yana durmalı
+    const blocks = extractRackBlocks(next);
+    expect(blocks.some((b) => JSON.stringify(b.tileIds) === '[201,202,203]')).toBe(
+      true,
+    );
+  });
+
   it('üst satır sonu ile alt satır başını bitişik blok saymaz', () => {
     const slots = createEmptyRackSlots();
     slots[RACK_COLS - 2] = 5;

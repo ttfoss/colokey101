@@ -88,9 +88,10 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
   let screen: 'lobby' | 'game' = 'lobby';
   let match: ActiveMatch | null = null;
 
-  // Istaka durumu (tur değişiminde bozulmaz)
+  // Istaka durumu (tur değişiminde bozulmaz; başarısız açış / geri almada eski dizilim korunur)
   let rackSlots: RackSlots = createEmptyRackSlots();
   let rackHistory: RackSlots[] = [];
+  let turnStartRackSlots: RackSlots | null = null;
   let selectedTileIds: number[] = [];
 
   // Katmanlar (geri tuşu yalnızca en üsttekini kapatır)
@@ -170,6 +171,7 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
     if (resetArrangement) {
       rackSlots = createEmptyRackSlots();
       rackHistory = [];
+      turnStartRackSlots = null;
       selectedTileIds = [];
       const half = Math.ceil(hand.length / 2);
       hand.forEach((tile, i) => {
@@ -184,6 +186,23 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
       rackSlots = syncRackSlotsWithHand(rackSlots, hand);
       const validIds = new Set(hand.map((t) => t.id));
       selectedTileIds = selectedTileIds.filter((id) => validIds.has(id));
+    }
+  };
+
+  const captureTurnStartRackIfUnset = (): void => {
+    if (turnStartRackSlots === null) {
+      turnStartRackSlots = cloneRackSlots(rackSlots);
+    }
+  };
+
+  const restoreRackAfterRevert = (): void => {
+    if (turnStartRackSlots !== null) {
+      rackSlots = syncRackSlotsWithHand(turnStartRackSlots, getHumanHand());
+      turnStartRackSlots = null;
+      const validIds = new Set(getHumanHand().map((t) => t.id));
+      selectedTileIds = selectedTileIds.filter((id) => validIds.has(id));
+    } else {
+      syncRackAfterStateChange(false);
     }
   };
 
@@ -344,6 +363,7 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
         return;
       }
       match.state = res.state;
+      turnStartRackSlots = null;
       syncRackAfterStateChange(false);
       render();
     } else {
@@ -356,6 +376,7 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
         return;
       }
       match.state = res.state;
+      turnStartRackSlots = null;
       syncRackAfterStateChange(false);
       render();
     }
@@ -371,13 +392,18 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
       });
       if (!res.ok) {
         match.state = res.state;
-        syncRackAfterStateChange(false);
+        if (res.reverted) {
+          restoreRackAfterRevert();
+        } else {
+          syncRackAfterStateChange(false);
+        }
         const msg = res.reverted ? 'Baraj tutmuyor' : res.error;
         showNotice(msg);
         render();
         return;
       }
       match.state = res.state;
+      turnStartRackSlots = null;
       selectedTileIds = [];
       ambiguousLayoff = null;
       syncRackAfterStateChange(false);
@@ -448,6 +474,7 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
     if (!Number.isInteger(targetId)) return;
 
     if (kind === 'pair') {
+      captureTurnStartRackIfUnset();
       const res = applyOkey101Action(match.state, {
         type: 'take_okey_from_pair',
         seat: 0,
@@ -484,6 +511,7 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
 
       // Öncelik: okey alma (seride çakışmaz; 3'lü grupta okeye tıklandıysa veya tek seçenekse)
       if (canTakeOkey && (clickedWildcardSlot || (!startOk && !endOk && !setOk) || meld.type === 'run')) {
+        captureTurnStartRackIfUnset();
         const res = applyOkey101Action(match.state, {
           type: 'take_okey_from_meld',
           seat: 0,
@@ -518,6 +546,7 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
               : undefined
           : undefined;
 
+      captureTurnStartRackIfUnset();
       const res = applyOkey101Action(match.state, {
         type: 'layoff_to_meld',
         seat: 0,
@@ -541,6 +570,7 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
   const executeAmbiguousLayoff = (position: 'start' | 'end'): void => {
     if (!match || match.mode !== 'okey-101' || !ambiguousLayoff) return;
     const { meldId, tileId } = ambiguousLayoff;
+    captureTurnStartRackIfUnset();
     const res = applyOkey101Action(match.state, {
       type: 'layoff_to_meld',
       seat: 0,
@@ -594,7 +624,7 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
             match.state = res.state;
             ambiguousLayoff = null;
             selectedTileIds = [];
-            syncRackAfterStateChange(false);
+            restoreRackAfterRevert();
             render();
             return;
           }
@@ -607,7 +637,7 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
             match.state = res.state;
             ambiguousLayoff = null;
             selectedTileIds = [];
-            syncRackAfterStateChange(false);
+            restoreRackAfterRevert();
             showNotice('Yandan alınan taş geri bırakıldı, desteden çekildi.');
             render();
             return;
@@ -1795,6 +1825,9 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
     confirmBtn.addEventListener('click', () => {
       if (!match || match.mode !== 'okey-101') return;
 
+      const preMoveRack = cloneRackSlots(rackSlots);
+      captureTurnStartRackIfUnset();
+
       if (openModalMode === 'melds') {
         if (myStatus === 'none') {
           const res = applyOkey101Action(match.state, {
@@ -1804,11 +1837,26 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
             ordered: true,
           });
           if (!res.ok) {
+            rackSlots = preMoveRack;
             showNotice(
               res.error.includes('Geçersiz per')
                 ? 'Geçersiz per var'
                 : res.error,
             );
+            return;
+          }
+          // Baraj tutmuyorsa ve elde hâlâ >1 taş varsa (elden bitiş değilse):
+          // açma denemesini anında iptal edip mevcut ıstaka dizilimini hiç bozmadan koru!
+          const remainingAfter = res.state.hand.hands[0];
+          const canPotentiallyElden =
+            remainingAfter.length === 1 ||
+            res.state.hand.tableMelds.length > selectedMelds.length;
+          if (!res.state.hand.openingMeetsThreshold && !canPotentiallyElden) {
+            rackSlots = preMoveRack;
+            turnStartRackSlots = null;
+            activeModal = null;
+            showNotice('Baraj tutmuyor');
+            render();
             return;
           }
           match.state = res.state;
@@ -1822,6 +1870,7 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
               ordered: true,
             });
             if (!res.ok) {
+              rackSlots = preMoveRack;
               showNotice(
                 res.error.includes('Geçersiz per')
                   ? 'Geçersiz per var'
@@ -1841,11 +1890,24 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
             pairs: selectedPairs.map((p) => p.tileIds),
           });
           if (!res.ok) {
+            rackSlots = preMoveRack;
             showNotice(
               res.error.includes('geçerli bir çift')
                 ? 'Geçersiz per var'
                 : res.error,
             );
+            return;
+          }
+          const remainingAfter = res.state.hand.hands[0];
+          const canPotentiallyElden =
+            remainingAfter.length === 1 ||
+            res.state.hand.tableMelds.length > 0;
+          if (!res.state.hand.openingMeetsThreshold && !canPotentiallyElden) {
+            rackSlots = preMoveRack;
+            turnStartRackSlots = null;
+            activeModal = null;
+            showNotice('Baraj tutmuyor');
+            render();
             return;
           }
           match.state = res.state;
@@ -1856,6 +1918,7 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
             pairs: selectedPairs.map((p) => p.tileIds),
           });
           if (!res.ok) {
+            rackSlots = preMoveRack;
             showNotice(
               res.error.includes('geçerli bir çift')
                 ? 'Geçersiz per var'

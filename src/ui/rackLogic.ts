@@ -210,15 +210,85 @@ function packRowWithBlocks(
   return rowArr;
 }
 
-function tryPackRow(items: readonly RowBlockItem[]): (number | null)[] | null {
-  return packRowWithBlocks(items, 1) ?? packRowWithBlocks(items, 0);
+function findBestEmptySpanInRow(
+  rowArr: readonly (number | null)[],
+  length: number,
+  preferredCol: number,
+): number | null {
+  let bestStart: number | null = null;
+  let bestScore = Number.POSITIVE_INFINITY;
+
+  for (let start = 0; start + length <= RACK_COLS; start++) {
+    let allEmpty = true;
+    for (let k = 0; k < length; k++) {
+      if (rowArr[start + k] !== null) {
+        allEmpty = false;
+        break;
+      }
+    }
+    if (!allEmpty) continue;
+
+    // Komşu bloklarla en az 1 boş yuva bırakan konumları kuvvetle tercih et
+    const leftTouches = start > 0 && rowArr[start - 1] !== null;
+    const rightTouches =
+      start + length < RACK_COLS && rowArr[start + length] !== null;
+    const touchPenalty = (leftTouches ? 100 : 0) + (rightTouches ? 100 : 0);
+    const dist = Math.abs(start - preferredCol);
+    const score = touchPenalty + dist;
+
+    if (score < bestScore) {
+      bestScore = score;
+      bestStart = start;
+    }
+  }
+
+  return bestStart;
+}
+
+function slideRowBlocksToFit(
+  rowArr: readonly (number | null)[],
+  newTileIds: readonly number[],
+  preferredCol: number,
+): (number | null)[] | null {
+  // Satırdaki mevcut blokları sırasıyla çıkar (bölmeden)
+  const existing: RowBlockItem[] = [];
+  let col = 0;
+  while (col < RACK_COLS) {
+    if (rowArr[col] === null) {
+      col++;
+      continue;
+    }
+    const startCol = col;
+    const ids: number[] = [];
+    while (col < RACK_COLS && rowArr[col] !== null) {
+      ids.push(rowArr[col]!);
+      col++;
+    }
+    existing.push({ preferredCol: startCol, tileIds: ids, isNew: false });
+  }
+
+  const newItem: RowBlockItem = {
+    preferredCol,
+    tileIds: newTileIds,
+    isNew: true,
+  };
+
+  const withNew = [...existing, newItem].sort((a, b) => {
+    if (a.preferredCol !== b.preferredCol) return a.preferredCol - b.preferredCol;
+    if (a.isNew !== b.isNew) return a.isNew ? -1 : 1;
+    return 0;
+  });
+
+  // Önce bloklar arası 1 boşluk koruyarak, sığmazsa boşluksuz (blokları bölmeden) kaydır
+  return packRowWithBlocks(withNew, 1) ?? packRowWithBlocks(withNew, 0);
 }
 
 /**
  * Tek "Diz" düğmesi mantığı:
  * - Oyuncunun sırayla dokunduğu taşları (orderedTileIds) tam seçtiği sırayla
  *   yan yana tek bir blok yapar.
- * - Yer yoksa diğer blokları bozmadan (bölmeden) kaydırır.
+ * - Mümkün olduğunca diğer hiçbir taşın yerini değiştirmez: önce mevcut boş
+ *   alana yerleştirir, yer yoksa yalnızca tek satırdaki blokları bölmeden kaydırır.
  * - Per aramaz, önermez, sıralamayı değiştirmez.
  */
 export function groupTilesBySelectionOrder(
@@ -239,84 +309,89 @@ export function groupTilesBySelectionOrder(
     return cloneRackSlots(slots);
   }
 
-  // İlk seçilen taşın konumu hedef satır/sütun referansı olsun
   const firstIdx = slots.indexOf(uniqueOrder[0]!);
   const anchorRow = (firstIdx >= RACK_COLS ? 1 : 0) as 0 | 1;
   const anchorCol = firstIdx % RACK_COLS;
+  const otherRow = (anchorRow === 0 ? 1 : 0) as 0 | 1;
 
-  // Seçilen taşları eski yuvalarından çıkar ve kalan blokları satır bazında topla
+  // Yalnızca seçilen taşları eski yuvalarından çıkar; diğer tüm taşlar yerlerinde kalır!
   const stripped = slots.map((id) =>
     id !== null && selectedSet.has(id) ? null : id,
   );
-  const remainingBlocks = extractRackBlocks(stripped);
+  const rows: [(number | null)[], (number | null)[]] = [
+    stripped.slice(0, RACK_COLS),
+    stripped.slice(RACK_COLS, RACK_SLOT_COUNT),
+  ];
 
-  const rowItems: [RowBlockItem[], RowBlockItem[]] = [[], []];
-  for (const b of remainingBlocks) {
-    rowItems[b.row].push({
-      preferredCol: b.startCol,
-      tileIds: b.tileIds,
-      isNew: false,
-    });
-  }
-
-  // 15 taştan uzun bir seçim varsa (en fazla 22 taş) iki satıra sırayı koruyarak böl
-  const newBlockChunks: number[][] = [];
-  for (let i = 0; i < uniqueOrder.length; i += RACK_COLS) {
-    newBlockChunks.push(uniqueOrder.slice(i, i + RACK_COLS));
-  }
-
-  const insertInOrder = (list: RowBlockItem[], item: RowBlockItem): RowBlockItem[] => {
-    const copy = [...list, item];
-    copy.sort((a, b) => {
-      if (a.preferredCol !== b.preferredCol) return a.preferredCol - b.preferredCol;
-      if (a.isNew !== b.isNew) return a.isNew ? -1 : 1;
-      return 0;
-    });
-    return copy;
-  };
-
-  if (newBlockChunks.length === 1) {
-    const newItem: RowBlockItem = {
-      preferredCol: anchorCol,
-      tileIds: newBlockChunks[0]!,
-      isNew: true,
-    };
-    const otherRow = (anchorRow === 0 ? 1 : 0) as 0 | 1;
-
-    // 1) Önce hedef satırda bloklar arası boşluk koruyarak (minGap=1) yerleştir/kaydır
-    const candidateAnchor = insertInOrder(rowItems[anchorRow], newItem);
-    const packedAnchorGap1 = packRowWithBlocks(candidateAnchor, 1);
-    if (packedAnchorGap1) {
-      const packedOther = tryPackRow(rowItems[otherRow]);
-      if (packedOther) {
-        return anchorRow === 0
-          ? [...packedAnchorGap1, ...packedOther]
-          : [...packedOther, ...packedAnchorGap1];
+  if (uniqueOrder.length <= RACK_COLS) {
+    // 1) Hedef satırda hiçbir başka taşı kıpırdatmadan sığacak boş aralık var mı?
+    const directAnchor = findBestEmptySpanInRow(
+      rows[anchorRow],
+      uniqueOrder.length,
+      anchorCol,
+    );
+    if (directAnchor !== null) {
+      const targetRow = [...rows[anchorRow]];
+      for (let k = 0; k < uniqueOrder.length; k++) {
+        targetRow[directAnchor + k] = uniqueOrder[k]!;
       }
+      return anchorRow === 0
+        ? [...targetRow, ...rows[1]]
+        : [...rows[0], ...targetRow];
     }
 
-    // 2) Hedef satır boşluklu sığmıyorsa diğer satıra boşluklu (minGap=1) yerleştir
-    const candidateOther = insertInOrder(rowItems[otherRow], {
-      ...newItem,
-      preferredCol: 0,
-    });
-    const packedOtherGap1 = packRowWithBlocks(candidateOther, 1);
-    if (packedOtherGap1) {
-      const packedAnchorOnly = tryPackRow(rowItems[anchorRow]);
-      if (packedAnchorOnly) {
-        return anchorRow === 0
-          ? [...packedAnchorOnly, ...packedOtherGap1]
-          : [...packedOtherGap1, ...packedAnchorOnly];
+    // 2) Diğer satırda hiçbir başka taşı kıpırdatmadan sığacak boş aralık var mı?
+    const directOther = findBestEmptySpanInRow(
+      rows[otherRow],
+      uniqueOrder.length,
+      anchorCol,
+    );
+    if (directOther !== null) {
+      const targetRow = [...rows[otherRow]];
+      for (let k = 0; k < uniqueOrder.length; k++) {
+        targetRow[directOther + k] = uniqueOrder[k]!;
       }
+      return otherRow === 0
+        ? [...targetRow, ...rows[1]]
+        : [...rows[0], ...targetRow];
     }
 
-    // 3) İki satır arasında blokları bölmeden, boşluk koruyarak yeniden paylaştır
+    // 3) Yalnızca hedef satırdaki blokları bölmeden kaydır (diğer satıra hiç dokunma!)
+    const slidAnchor = slideRowBlocksToFit(
+      rows[anchorRow],
+      uniqueOrder,
+      anchorCol,
+    );
+    if (slidAnchor) {
+      return anchorRow === 0
+        ? [...slidAnchor, ...rows[1]]
+        : [...rows[0], ...slidAnchor];
+    }
+
+    // 4) Yalnızca diğer satırdaki blokları bölmeden kaydır (hedef satıra hiç dokunma!)
+    const slidOther = slideRowBlocksToFit(
+      rows[otherRow],
+      uniqueOrder,
+      0,
+    );
+    if (slidOther) {
+      return otherRow === 0
+        ? [...slidOther, ...rows[1]]
+        : [...rows[0], ...slidOther];
+    }
+
+    // 5) Nadir durum (ör. 10+ taşlık blok): iki satır arasında blokları bölmeden dengele
+    const remainingBlocks = extractRackBlocks(stripped);
+    const allBlocks: RowBlockItem[] = [
+      { preferredCol: anchorCol, tileIds: uniqueOrder, isNew: true },
+      ...remainingBlocks.map((b) => ({
+        preferredCol: b.startCol,
+        tileIds: b.tileIds,
+        isNew: false,
+      })),
+    ];
+
     for (const minGap of [1, 0] as const) {
-      const allBlocks: RowBlockItem[] = [
-        newItem,
-        ...rowItems[anchorRow],
-        ...rowItems[otherRow],
-      ];
       const r0: RowBlockItem[] = [];
       const r1: RowBlockItem[] = [];
       const rowCost = (list: RowBlockItem[], nextLen: number) =>
@@ -348,16 +423,15 @@ export function groupTilesBySelectionOrder(
     }
   }
 
-  // Son çare (ör. 16+ taş tek seferde seçildiyse): sırayı koruyup boşluklara dök
+  // Son çare (16+ taş tek seferde seçildiyse)
   const fallback = createEmptyRackSlots();
   let idx = 0;
   for (const id of uniqueOrder) {
     if (idx < RACK_SLOT_COUNT) fallback[idx++] = id;
   }
+  const remainingBlocks = extractRackBlocks(stripped);
   for (const b of remainingBlocks) {
-    if (idx > 0 && idx % RACK_COLS !== 0 && idx < RACK_SLOT_COUNT) {
-      idx++;
-    }
+    if (idx > 0 && idx % RACK_COLS !== 0 && idx < RACK_SLOT_COUNT) idx++;
     for (const id of b.tileIds) {
       while (idx < RACK_SLOT_COUNT && fallback[idx] !== null) idx++;
       if (idx < RACK_SLOT_COUNT) fallback[idx++] = id;
