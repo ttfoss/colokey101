@@ -530,3 +530,88 @@ export function applyDuzOkeyAction(
 
   return { ok: false, error: 'Bilinmeyen hamle.', state };
 }
+
+export interface DuzOkeySeatBreakdownLine {
+  readonly label: string;
+  readonly amount: string;
+}
+
+export interface DuzOkeySeatHandBreakdown {
+  readonly seat: SeatIndex;
+  readonly lines: readonly DuzOkeySeatBreakdownLine[];
+  readonly delta: number;
+}
+
+export interface DuzOkeyHandBreakdown {
+  readonly finishLabel: string;
+  readonly bySeat: readonly [
+    DuzOkeySeatHandBreakdown,
+    DuzOkeySeatHandBreakdown,
+    DuzOkeySeatHandBreakdown,
+    DuzOkeySeatHandBreakdown,
+  ];
+}
+
+export function buildDuzOkeyHandBreakdown(
+  state: DuzOkeyMatchState,
+): DuzOkeyHandBreakdown {
+  const { hand, config } = state;
+  const duzCfg = config.duzOkey;
+
+  const finishKind = hand.finishKind ?? 'deck_empty';
+  let finishLabel = 'Deste bitti (berabere)';
+  let winPenalty = 0;
+
+  if (finishKind === 'normal') {
+    finishLabel = 'Normal bitiş';
+    winPenalty = duzCfg.normalWinPenalty;
+  } else if (finishKind === 'okey') {
+    finishLabel = 'Okey atarak bitiş';
+    winPenalty = duzCfg.okeyWinPenalty;
+  } else if (finishKind === 'pairs') {
+    finishLabel = '7 çiftle bitiş';
+    winPenalty = duzCfg.pairsWinPenalty;
+  } else if (finishKind === 'okey_and_pairs') {
+    finishLabel = '7 çift + Okey atarak bitiş';
+    winPenalty = duzCfg.okeyAndPairsWinPenalty;
+  }
+
+  const bySeat = SEATS.map((seat): DuzOkeySeatHandBreakdown => {
+    const lines: DuzOkeySeatBreakdownLine[] = [];
+
+    if (hand.indicatorShownBySeat !== null) {
+      if (hand.indicatorShownBySeat === seat) {
+        lines.push({ label: 'Gösterge gösterdi', amount: '0' });
+      } else {
+        lines.push({
+          label: 'Rakip gösterge gösterdi',
+          amount: `-${duzCfg.indicatorShowPenalty}`,
+        });
+      }
+    }
+
+    if (finishKind === 'deck_empty' || hand.winnerSeat === null) {
+      lines.push({ label: 'Deste bitti (puan değişmedi)', amount: '0' });
+    } else if (seat === hand.winnerSeat) {
+      lines.push({ label: `${finishLabel} (kazandı)`, amount: '0' });
+    } else {
+      lines.push({ label: finishLabel, amount: `-${winPenalty}` });
+    }
+
+    return {
+      seat,
+      lines,
+      delta: hand.handScoreDeltas[seat],
+    };
+  }) as [
+    DuzOkeySeatHandBreakdown,
+    DuzOkeySeatHandBreakdown,
+    DuzOkeySeatHandBreakdown,
+    DuzOkeySeatHandBreakdown,
+  ];
+
+  return {
+    finishLabel,
+    bySeat,
+  };
+}

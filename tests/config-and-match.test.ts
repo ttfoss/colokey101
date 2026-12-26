@@ -75,7 +75,7 @@ describe('RuleConfig ve Standart Ayarlar', () => {
     expect(isStandardRuleConfig(okey101Paired)).toBe(true);
     expect(okey101Unpaired.okey101.totalHands).toBe(5);
     expect(okey101Unpaired.okey101.allowWrap12131).toBe(false);
-    expect(okey101Unpaired.okey101.katlamali).toBe(false);
+    expect(okey101Unpaired.okey101.katlamali).toBe(true);
     expect(okey101Unpaired.okey101.penaltiesEnabled).toBe(true);
   });
 
@@ -88,7 +88,7 @@ describe('RuleConfig ve Standart Ayarlar', () => {
 
     const custom101 = {
       ...createStandardRuleConfig('okey-101'),
-      okey101: { ...STANDARD_OKEY_101_CONFIG, katlamali: true },
+      okey101: { ...STANDARD_OKEY_101_CONFIG, katlamali: false },
     };
     expect(isStandardRuleConfig(custom101)).toBe(false);
   });

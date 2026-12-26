@@ -77,12 +77,18 @@ export function validateSet(
   };
 }
 
+const runSequenceCache = new Map<string, readonly (readonly TileNumber[])[]>();
+
 function generateCandidateRunSequences(
   length: number,
   allowWrap12131: boolean,
-): TileNumber[][] {
+): readonly (readonly TileNumber[])[] {
+  if (length < 3 || length > 13) return [];
+  const key = `${length}:${allowWrap12131 ? 1 : 0}`;
+  const cached = runSequenceCache.get(key);
+  if (cached) return cached;
+
   const sequences: TileNumber[][] = [];
-  if (length < 3 || length > 13) return sequences;
 
   // Standart doğrusal seriler: start .. start + length - 1
   for (let start = 1; start + length - 1 <= 13; start++) {
@@ -106,6 +112,7 @@ function generateCandidateRunSequences(
     }
   }
 
+  runSequenceCache.set(key, sequences);
   return sequences;
 }
 

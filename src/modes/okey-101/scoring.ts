@@ -185,3 +185,216 @@ export function calculateOkey101HandScores(
 
   return result;
 }
+
+export interface Okey101SeatBreakdownLine {
+  readonly label: string;
+  readonly amount: string;
+}
+
+export interface Okey101SeatHandBreakdown {
+  readonly seat: SeatIndex;
+  readonly lines: readonly Okey101SeatBreakdownLine[];
+  readonly totalHandScore: number;
+}
+
+export interface Okey101HandBreakdown {
+  readonly finishLabel: string;
+  readonly finishMultiplier: number;
+  readonly bySeat: readonly [
+    Okey101SeatHandBreakdown,
+    Okey101SeatHandBreakdown,
+    Okey101SeatHandBreakdown,
+    Okey101SeatHandBreakdown,
+  ];
+}
+
+export function getFinishKindLabelTr(finishKind: FinishKind): string {
+  switch (finishKind) {
+    case 'deck_empty':
+      return 'Deste bitti';
+    case 'normal':
+      return 'Normal bitiş';
+    case 'okey':
+      return 'Okey ile bitiş';
+    case 'pairs':
+      return 'Çiftle bitiş';
+    case 'okey_and_pairs':
+      return 'Çiftle ve Okey atarak bitiş';
+    case 'elden':
+      return 'Elden bitiş';
+    case 'elden_okey':
+      return 'Elden ve Okey atarak bitiş';
+    case 'elden_pairs':
+      return 'Elden çiftle bitiş';
+    case 'elden_okey_pairs':
+      return 'Elden çiftle ve Okey atarak bitiş';
+  }
+}
+
+/**
+ * El sonunda her koltuğun taban puanı, çarpanı ve cezalarını satır satır açıklar.
+ * Arayüz kural hesabı yapmadan doğrudan bu açıklamayı gösterir.
+ */
+export function buildOkey101HandBreakdown(
+  params: CalculateOkey101HandScoresParams,
+): Okey101HandBreakdown {
+  const {
+    hands,
+    openStatus,
+    okeySpec,
+    config,
+    finishKind,
+    winnerSeat,
+    finishFlags,
+    penalties,
+  } = params;
+  const cfg = config.okey101;
+  const totals = calculateOkey101HandScores(params);
+
+  const flags: FinishFlags = finishFlags ?? {
+    isOkeyFinish:
+      finishKind === 'okey' ||
+      finishKind === 'okey_and_pairs' ||
+      finishKind === 'elden_okey' ||
+      finishKind === 'elden_okey_pairs',
+    isPairsFinish:
+      finishKind === 'pairs' ||
+      finishKind === 'okey_and_pairs' ||
+      finishKind === 'elden_pairs' ||
+      finishKind === 'elden_okey_pairs',
+    isEldenFinish:
+      finishKind === 'elden' ||
+      finishKind === 'elden_okey' ||
+      finishKind === 'elden_pairs' ||
+      finishKind === 'elden_okey_pairs',
+  };
+
+  const finishMult =
+    finishKind === 'deck_empty' || winnerSeat === null
+      ? 1
+      : calculateFinishMultiplier(flags, config);
+  const winnerPartner =
+    cfg.paired && winnerSeat !== null ? partnerSeat(winnerSeat) : null;
+
+  const multReasons: string[] = [];
+  if (flags.isOkeyFinish) multReasons.push(`Okey ×${cfg.okeyWinMultiplier}`);
+  if (flags.isPairsFinish) multReasons.push(`Çift ×${cfg.pairWinMultiplier}`);
+  if (flags.isEldenFinish) multReasons.push(`Elden ×${cfg.eldenWinMultiplier}`);
+
+  const fmtSigned = (n: number) => (n > 0 ? `+${n}` : String(n));
+
+  const seatsBreakdown = SEATS.map((seat): Okey101SeatHandBreakdown => {
+    const lines: Okey101SeatBreakdownLine[] = [];
+    const status = openStatus[seat];
+    const seatPenalties = penalties.filter((p) => p.seat === seat);
+
+    if (finishKind === 'deck_empty' || winnerSeat === null) {
+      if (status === 'none') {
+        lines.push({
+          label: 'Açmadı',
+          amount: fmtSigned(cfg.unopenedScore),
+        });
+      } else {
+        const raw = calculateHandTilesScore(hands[seat], okeySpec, config);
+        const okeyCount = hands[seat].filter((t) =>
+          isRealOkey(t, okeySpec),
+        ).length;
+        lines.push({
+          label:
+            okeyCount > 0
+              ? `Elde kalan taşlar (${okeyCount} okey dahil)`
+              : 'Elde kalan taşlar',
+          amount: fmtSigned(raw),
+        });
+        if (status === 'pairs') {
+          lines.push({
+            label: `Çift açış çarpanı (×${cfg.pairOpenMultiplier})`,
+            amount: fmtSigned(raw * cfg.pairOpenMultiplier),
+          });
+        }
+      }
+    } else if (seat === winnerSeat) {
+      lines.push({
+        label: 'El bitiş ödülü',
+        amount: fmtSigned(cfg.winScore),
+      });
+      if (finishMult > 1) {
+        lines.push({
+          label: `Bitiş çarpanı (${multReasons.join(', ')})`,
+          amount: `×${finishMult} = ${fmtSigned(cfg.winScore * finishMult)}`,
+        });
+      }
+    } else if (winnerPartner !== null && seat === winnerPartner) {
+      lines.push({
+        label: 'Eşi bitirdi (taş puanı sıfır)',
+        amount: '0',
+      });
+    } else if (status === 'none') {
+      lines.push({
+        label: 'Açmadı',
+        amount: fmtSigned(cfg.unopenedScore),
+      });
+      if (finishMult > 1) {
+        lines.push({
+          label: `Bitiş çarpanı (${multReasons.join(', ')})`,
+          amount: `×${finishMult} = ${fmtSigned(cfg.unopenedScore * finishMult)}`,
+        });
+      }
+    } else {
+      const raw = calculateHandTilesScore(hands[seat], okeySpec, config);
+      const okeyCount = hands[seat].filter((t) =>
+        isRealOkey(t, okeySpec),
+      ).length;
+      lines.push({
+        label:
+          okeyCount > 0
+            ? `Elde kalan taşlar (${okeyCount} okey dahil)`
+            : 'Elde kalan taşlar',
+        amount: fmtSigned(raw),
+      });
+      let totalMult = 1;
+      const parts: string[] = [];
+      if (status === 'pairs') {
+        totalMult *= cfg.pairOpenMultiplier;
+        parts.push(`Çift açtı ×${cfg.pairOpenMultiplier}`);
+      }
+      if (finishMult > 1) {
+        totalMult *= finishMult;
+        parts.push(...multReasons);
+      }
+      if (totalMult > 1) {
+        lines.push({
+          label: `Çarpan (${parts.join(', ')})`,
+          amount: `×${totalMult} = ${fmtSigned(raw * totalMult)}`,
+        });
+      }
+    }
+
+    for (const pen of seatPenalties) {
+      lines.push({
+        label:
+          pen.kind === 'discard_okey'
+            ? 'Ceza: Okey attı (sabit)'
+            : 'Ceza: İşlek taş attı (sabit)',
+        amount: fmtSigned(pen.points),
+      });
+    }
+
+    return {
+      seat,
+      lines,
+      totalHandScore: totals[seat],
+    };
+  }) as [
+    Okey101SeatHandBreakdown,
+    Okey101SeatHandBreakdown,
+    Okey101SeatHandBreakdown,
+    Okey101SeatHandBreakdown,
+  ];
+
+  return {
+    finishLabel: getFinishKindLabelTr(finishKind),
+    finishMultiplier: finishMult,
+    bySeat: seatsBreakdown,
+  };
+}

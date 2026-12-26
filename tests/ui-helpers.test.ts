@@ -1,0 +1,364 @@
+import { describe, expect, it } from 'vitest';
+import {
+  FakeJokerTile,
+  NumberTile,
+  OkeySpec,
+  Tile,
+  TileColor,
+  TileNumber,
+} from '../src/core/types';
+import { WindowLike, installBackGuard } from '../src/ui/backGuard';
+import {
+  RACK_COLS,
+  createEmptyRackSlots,
+  extractRackBlocks,
+  groupTilesBySelectionOrder,
+  scanRackMeldsInOrder,
+  scanRackPairsInOrder,
+} from '../src/ui/rackLogic';
+import { computeAutoFitTileSize } from '../src/ui/tableLayout';
+
+let nextTestTileId = 5000;
+function nt(color: TileColor, number: TileNumber, copy: 0 | 1 = 0): NumberTile {
+  return { id: nextTestTileId++, kind: 'number', color, number, copy };
+}
+function fj(copy: 0 | 1 = 0): FakeJokerTile {
+  return { id: nextTestTileId++, kind: 'fake_joker', copy };
+}
+
+// Gösterge: Mavi 6 -> Okey: Mavi 7
+const OKEY_SPEC: OkeySpec = { color: 'blue', number: 7 };
+
+function makeRackMap(tiles: readonly Tile[]): Map<number, Tile> {
+  const map = new Map<number, Tile>();
+  for (const t of tiles) map.set(t.id, t);
+  return map;
+}
+
+describe('Istaka "Diz" Mantığı ve Blok Çıkarma', () => {
+  it('seçilen taşları tam seçilen sırayla yan yana tek blok yapar ve diğer blokları bölmeden kaydırır', () => {
+    const slots = createEmptyRackSlots();
+    // Satır 0: [1, 2, 3] boş [10, 11, 12, 13] boş [20, 21, 22] boş [30, 31] -> toplam 12 taş
+    // Kullanıcı 22, 31, 1 sırasıyla dokunup Diz'e basıyor:
+    const row0 = [1, 2, 3, null, 10, 11, 12, 13, null, 20, 21, 22, null, 30, 31];
+    row0.forEach((v, i) => {
+      slots[i] = v;
+    });
+
+    const next = groupTilesBySelectionOrder(slots, [22, 31, 1]);
+    const blocks = extractRackBlocks(next);
+
+    // Yeni blok tam [22, 31, 1] sırasıyla kesintisiz bulunmalı
+    expect(
+      blocks.some((b) => JSON.stringify(b.tileIds) === JSON.stringify([22, 31, 1])),
+    ).toBe(true);
+
+    // Diğer mevcut bloklar ([2, 3], [10, 11, 12, 13], [20, 21]) bölünmeden korunmalı
+    const allBlockArrays = blocks.map((b) => b.tileIds);
+    expect(allBlockArrays).toContainEqual([10, 11, 12, 13]);
+    expect(allBlockArrays).toContainEqual([2, 3]);
+    expect(allBlockArrays).toContainEqual([20, 21]);
+
+    // Toplam taş sayısı birebir aynı (12 taş, kayıp/çift yok)
+    const placed = next.filter((id): id is number => id !== null).sort((a, b) => a - b);
+    expect(placed).toEqual([1, 2, 3, 10, 11, 12, 13, 20, 21, 22, 30, 31]);
+  });
+
+  it('üst satır sonu ile alt satır başını bitişik blok saymaz', () => {
+    const slots = createEmptyRackSlots();
+    slots[RACK_COLS - 2] = 5;
+    slots[RACK_COLS - 1] = 6;
+    slots[RACK_COLS] = 7;
+    slots[RACK_COLS + 1] = 8;
+
+    const blocks = extractRackBlocks(slots);
+    expect(blocks).toHaveLength(2);
+    expect(blocks[0]!.tileIds).toEqual([5, 6]);
+    expect(blocks[1]!.tileIds).toEqual([7, 8]);
+  });
+});
+
+describe('Otomatik Per Boyutlandırma (48px -> 32px)', () => {
+  it('az per varken 48px kullanır, alan doldukça 32px sınırına kadar küçültür', () => {
+    const small = computeAutoFitTileSize({
+      innerWidth: 728,
+      innerHeight: 162,
+      groupSizes: [3, 4],
+    });
+    expect(small.tileWidth).toBe(48);
+
+    const crowded = computeAutoFitTileSize({
+      innerWidth: 276,
+      innerHeight: 252,
+      groupSizes: [4, 4, 4, 4, 4, 4],
+    });
+    expect(crowded.tileWidth).toBeGreaterThanOrEqual(32);
+    expect(crowded.tileWidth).toBeLessThan(48);
+  });
+});
+
+describe('History API Geri Tuşu Koruması', () => {
+  it('art arda geri basıldığında katmanları sırayla kapatır, boşta iken hiçbir şey yapmaz ve oda linkini bozmaz', () => {
+    const roomUrl = '/okey/?room=ABC123#masa';
+    const stack: { state: unknown; url: string }[] = [
+      { state: null, url: roomUrl },
+    ];
+    let index = 0;
+    const listeners = new Map<string, Set<EventListener>>();
+
+    const mockWin: WindowLike = {
+      location: {
+        pathname: '/okey/',
+        search: '?room=ABC123',
+        hash: '#masa',
+      },
+      history: {
+        get state() {
+          return stack[index]?.state ?? null;
+        },
+        replaceState(data, _unused, url) {
+          stack[index] = { state: data, url: String(url ?? roomUrl) };
+        },
+        pushState(data, _unused, url) {
+          stack.splice(index + 1);
+          stack.push({ state: data, url: String(url ?? roomUrl) });
+          index = stack.length - 1;
+        },
+      },
+      addEventListener(type, listener) {
+        if (!listeners.has(type)) listeners.set(type, new Set());
+        listeners.get(type)!.add(listener as EventListener);
+      },
+      removeEventListener(type, listener) {
+        listeners.get(type)?.delete(listener as EventListener);
+      },
+    };
+
+    const simulateBackPress = () => {
+      if (index > 0) index--;
+      const set = listeners.get('popstate');
+      if (set) {
+        for (const fn of set) fn(new Event('popstate'));
+      }
+    };
+
+    const openOverlays = ['meld-panel', 'menu', 'confirm-exit'];
+    const closedOrder: string[] = [];
+
+    const guard = installBackGuard({
+      win: mockWin,
+      shouldWarnOnUnload: () => true,
+      onBack: () => {
+        const top = openOverlays.pop();
+        if (top) {
+          closedOrder.push(top);
+          return true;
+        }
+        return false;
+      },
+    });
+
+    // Art arda 7 kez geri tuşuna bas (3 açık katman + 4 boşta basış)
+    for (let i = 0; i < 7; i++) {
+      simulateBackPress();
+    }
+
+    expect(closedOrder).toEqual(['confirm-exit', 'menu', 'meld-panel']);
+    expect(openOverlays).toEqual([]);
+    // Oda linki asla bozulmadı ve koruma kaydı aktif kaldı
+    expect(guard.getCurrentUrl()).toBe(roomUrl);
+    expect(stack[index]!.url).toBe(roomUrl);
+    expect(index).toBeGreaterThan(0);
+
+    guard.destroy();
+  });
+});
+
+describe('Istaka Soldan Sağa Per ve Çift Tarama ("Aç" Algılama)', () => {
+  it('boşluksuz iki peri yan yana doğru ayırır ve taş sırasını bozmaz', () => {
+    const t = [
+      nt('black', 1),
+      nt('black', 2),
+      nt('black', 3),
+      nt('red', 9),
+      nt('blue', 9),
+      nt('yellow', 9),
+    ];
+    const slots = createEmptyRackSlots();
+    t.forEach((tile, i) => {
+      slots[i] = tile.id;
+    });
+
+    const melds = scanRackMeldsInOrder(slots, makeRackMap(t), OKEY_SPEC, false);
+    expect(melds).toHaveLength(2);
+    expect(melds[0]!.tileIds).toEqual([t[0]!.id, t[1]!.id, t[2]!.id]);
+    expect(melds[0]!.points).toBe(6);
+    expect(melds[1]!.tileIds).toEqual([t[3]!.id, t[4]!.id, t[5]!.id]);
+    expect(melds[1]!.points).toBe(27);
+  });
+
+  it('bitişik fazlalık taşı atlar ve yanındaki geçerli peri korur; boş yuva peri böler ve üst/alt sıra bağlanmaz', () => {
+    const extra1 = nt('yellow', 13);
+    const run = [nt('red', 5), nt('red', 6), nt('red', 7)];
+    const extra2 = nt('black', 2);
+    // Üst sıra sonunda 2 taş + alt sıra başında 1 taş -> bağlanmamalı
+    const splitA = nt('black', 10);
+    const splitB = nt('black', 11);
+    const splitC = nt('black', 12);
+
+    const all = [extra1, ...run, extra2, splitA, splitB, splitC];
+    const slots = createEmptyRackSlots();
+    slots[0] = extra1.id;
+    slots[1] = run[0]!.id;
+    slots[2] = run[1]!.id;
+    slots[3] = run[2]!.id;
+    slots[4] = extra2.id;
+    // Satır sonu/başı sınırı
+    slots[RACK_COLS - 2] = splitA.id;
+    slots[RACK_COLS - 1] = splitB.id;
+    slots[RACK_COLS] = splitC.id;
+
+    const melds = scanRackMeldsInOrder(slots, makeRackMap(all), OKEY_SPEC, false);
+    expect(melds).toHaveLength(1);
+    expect(melds[0]!.tileIds).toEqual(run.map((x) => x.id));
+    expect(melds[0]!.points).toBe(18);
+
+    // Boş yuva peri böler
+    const gapped = createEmptyRackSlots();
+    gapped[0] = run[0]!.id;
+    gapped[1] = run[1]!.id;
+    gapped[2] = null;
+    gapped[3] = run[2]!.id;
+    expect(scanRackMeldsInOrder(gapped, makeRackMap(all), OKEY_SPEC, false)).toHaveLength(0);
+  });
+
+  it('okeyli perde okeyin konumuna göre değer belirler (5-6-Okey=18, Okey-5-6=15) ve sahte okeyi doğru okur', () => {
+    const r5 = nt('red', 5);
+    const r6 = nt('red', 6);
+    const okey1 = nt('blue', 7, 0);
+    const fake = fj(0); // Mavi 7 yerine geçer
+    const b8 = nt('blue', 8);
+    const b9 = nt('blue', 9);
+
+    const all = [r5, r6, okey1, fake, b8, b9];
+
+    // 5-6-Okey (18) ve boşluksuz Sahte(7)-8-9 (24)
+    const slotsRight = createEmptyRackSlots();
+    [r5, r6, okey1, fake, b8, b9].forEach((t, i) => {
+      slotsRight[i] = t.id;
+    });
+    const meldsRight = scanRackMeldsInOrder(
+      slotsRight,
+      makeRackMap(all),
+      OKEY_SPEC,
+      false,
+    );
+    expect(meldsRight).toHaveLength(2);
+    expect(meldsRight[0]!.points).toBe(18);
+    expect(meldsRight[1]!.points).toBe(24);
+
+    // Okey-5-6 (4+5+6 = 15)
+    const slotsLeft = createEmptyRackSlots();
+    [okey1, r5, r6].forEach((t, i) => {
+      slotsLeft[i] = t.id;
+    });
+    const meldsLeft = scanRackMeldsInOrder(
+      slotsLeft,
+      makeRackMap(all),
+      OKEY_SPEC,
+      false,
+    );
+    expect(meldsLeft).toHaveLength(1);
+    expect(meldsLeft[0]!.points).toBe(15);
+  });
+
+  it('boşluksuz 11 çifti (üstte 7, altta 4) eksiksiz algılar', () => {
+    const specs: readonly [TileColor, TileNumber][] = [
+      ['black', 1],
+      ['black', 2],
+      ['black', 3],
+      ['blue', 1],
+      ['blue', 2],
+      ['blue', 3],
+      ['red', 1],
+      ['red', 2],
+      ['red', 3],
+      ['yellow', 1],
+      ['yellow', 2],
+    ];
+    const all: Tile[] = [];
+    const slots = createEmptyRackSlots();
+
+    // İlk 7 çift = 14 taş üst sırada boşluksuz (col 0..13)
+    for (let i = 0; i < 7; i++) {
+      const [c, n] = specs[i]!;
+      const a = nt(c, n, 0);
+      const b = nt(c, n, 1);
+      all.push(a, b);
+      slots[i * 2] = a.id;
+      slots[i * 2 + 1] = b.id;
+    }
+    // Sonraki 4 çift = 8 taş alt sırada boşluksuz (col 0..7)
+    for (let i = 0; i < 4; i++) {
+      const [c, n] = specs[7 + i]!;
+      const a = nt(c, n, 0);
+      const b = nt(c, n, 1);
+      all.push(a, b);
+      slots[RACK_COLS + i * 2] = a.id;
+      slots[RACK_COLS + i * 2 + 1] = b.id;
+    }
+
+    const pairs = scanRackPairsInOrder(slots, makeRackMap(all), OKEY_SPEC);
+    expect(pairs).toHaveLength(11);
+  });
+
+  it('birden fazla ayırma ihtimalinde önce en çok taşı kullananı, eşitlikte en yüksek puanlıyı seçer', () => {
+    // 1) En çok taş: [1A, 2A, 3A, 3B, 3C, 3D] -> [1A,2A,3A] + [3B,3C,3D] (6 taş) vs [3A,3B,3C,3D] (4 taş)
+    const caseCount = [
+      nt('black', 1),
+      nt('black', 2),
+      nt('black', 3),
+      nt('blue', 3),
+      nt('red', 3),
+      nt('yellow', 3),
+    ];
+    const slotsCount = createEmptyRackSlots();
+    caseCount.forEach((t, i) => {
+      slotsCount[i] = t.id;
+    });
+    const meldsCount = scanRackMeldsInOrder(
+      slotsCount,
+      makeRackMap(caseCount),
+      OKEY_SPEC,
+      false,
+    );
+    expect(meldsCount).toHaveLength(2);
+    expect(meldsCount.reduce((s, m) => s + m.tileIds.length, 0)).toBe(6);
+
+    // 2) Eşit taş sayısı (3 taş): [5A, 6A, 7A, 7C, 7D] -> [5A,6A,7A]=18 vs [7A,7C,7D]=21 => 21 kazanır!
+    const casePoints = [
+      nt('black', 5),
+      nt('black', 6),
+      nt('black', 7),
+      nt('red', 7),
+      nt('yellow', 7),
+    ];
+    const slotsPoints = createEmptyRackSlots();
+    casePoints.forEach((t, i) => {
+      slotsPoints[i] = t.id;
+    });
+    const meldsPoints = scanRackMeldsInOrder(
+      slotsPoints,
+      makeRackMap(casePoints),
+      OKEY_SPEC,
+      false,
+    );
+    expect(meldsPoints).toHaveLength(1);
+    expect(meldsPoints[0]!.tileIds).toEqual([
+      casePoints[2]!.id,
+      casePoints[3]!.id,
+      casePoints[4]!.id,
+    ]);
+    expect(meldsPoints[0]!.points).toBe(21);
+  });
+});

@@ -197,6 +197,7 @@ describe('101 Okey Motoru — Dağıtım ve Temel Akış', () => {
     // 105 - (22 + 21 + 21 + 21 = 85) = 20 taş
     expect(state.hand.drawPile).toHaveLength(20);
     expect(state.config.okey101.allowWrap12131).toBe(false);
+    expect(state.config.okey101.katlamali).toBe(true);
     expect(state.config.okey101.totalHands).toBe(
       STANDARD_OKEY_101_CONFIG.totalHands,
     );
@@ -246,23 +247,23 @@ describe('101 Okey Motoru — Dağıtım ve Temel Akış', () => {
 });
 
 describe('101 Okey — Açış, Katlamalı ve Çift Açan Kısıtları', () => {
-  it('101 barajını geçen seri/grup açışını kabul eder ve katlamalıda barajı +1 artırır; çift barajı bağımsızdır', () => {
-    const katConfig = {
-      ...createStandardRuleConfig('okey-101'),
-      okey101: { ...STANDARD_OKEY_101_CONFIG, katlamali: true },
-    };
+  it('101 barajını geçen seri/grup açışını kabul eder ve standart katlamalıda barajı +1 artırır (135->136, 5 çift->6 çift); çift barajı bağımsızdır', () => {
+    const katConfig = createStandardRuleConfig('okey-101');
+    expect(katConfig.okey101.katlamali).toBe(true);
 
-    // Seat 1: 105 puan açar (36 + 36 + 33 = 105)
+    // Seat 1: 135 puan açar (36 + 36 + 33 + 30 = 135)
     const s1m1 = [nt('red', 11), nt('red', 12), nt('red', 13)]; // 36
     const s1m2 = [nt('blue', 11), nt('blue', 12), nt('blue', 13)]; // 36
     const s1m3 = [nt('yellow', 10), nt('yellow', 11), nt('yellow', 12)]; // 33
+    const s1m4 = [nt('black', 9), nt('black', 10), nt('black', 11)]; // 30
     const s1rem1 = nt('black', 1);
     const s1rem2 = nt('black', 2);
 
-    // Seat 2: 105 puanla açmayı dener (katlamalıda 106 gerekir -> tur sonunda reddedilip geri dönmeli)
+    // Seat 2: 135 puanla açmayı dener (katlamalıda 136 gerekir -> tur sonunda reddedilip geri dönmeli)
     const s2m1 = [nt('red', 11, 1), nt('red', 12, 1), nt('red', 13, 1)]; // 36
     const s2m2 = [nt('blue', 11, 1), nt('blue', 12, 1), nt('blue', 13, 1)]; // 36
     const s2m3 = [nt('yellow', 10, 1), nt('yellow', 11, 1), nt('yellow', 12, 1)]; // 33
+    const s2m4 = [nt('black', 9, 1), nt('black', 10, 1), nt('black', 11, 1)]; // 30
     const s2rem1 = nt('black', 3);
     const s2rem2 = nt('black', 6);
 
@@ -282,8 +283,8 @@ describe('101 Okey — Açış, Katlamalı ve Çift Açan Kısıtları', () => {
       currentSeat: 1,
       hands: [
         [nt('yellow', 7), nt('yellow', 8)],
-        [...s1m1, ...s1m2, ...s1m3, s1rem1, s1rem2],
-        [...s2m1, ...s2m2, ...s2m3, s2rem1, s2rem2],
+        [...s1m1, ...s1m2, ...s1m3, ...s1m4, s1rem1, s1rem2],
+        [...s2m1, ...s2m2, ...s2m3, ...s2m4, s2rem1, s2rem2],
         [...s3Pairs.flat(), s3rem1, s3rem2],
       ],
       drawPile: [nt('black', 7), nt('black', 8), nt('black', 9)],
@@ -292,7 +293,7 @@ describe('101 Okey — Açış, Katlamalı ve Çift Açan Kısıtları', () => {
     expect(getRequiredMeldOpenPoints(state.hand, katConfig)).toBe(101);
     expect(getRequiredPairOpenCount(state.hand, katConfig)).toBe(5);
 
-    // Seat 1 açar (105 puan) ve atar
+    // Seat 1 açar (135 puan) ve atar
     let res = applyOkey101Action(state, {
       type: 'open_melds',
       seat: 1,
@@ -300,6 +301,7 @@ describe('101 Okey — Açış, Katlamalı ve Çift Açan Kısıtları', () => {
         s1m1.map((t) => t.id),
         s1m2.map((t) => t.id),
         s1m3.map((t) => t.id),
+        s1m4.map((t) => t.id),
       ],
     });
     expect(res.ok).toBe(true);
@@ -311,12 +313,12 @@ describe('101 Okey — Açış, Katlamalı ve Çift Açan Kısıtları', () => {
     expect(res.ok).toBe(true);
     state = res.state;
 
-    // Katlamalı seri barajı artık 106, çift barajı hala 5!
-    expect(state.hand.highestMeldOpen).toBe(105);
-    expect(getRequiredMeldOpenPoints(state.hand, katConfig)).toBe(106);
+    // Katlamalı seri barajı artık 136, çift barajı hala 5!
+    expect(state.hand.highestMeldOpen).toBe(135);
+    expect(getRequiredMeldOpenPoints(state.hand, katConfig)).toBe(136);
     expect(getRequiredPairOpenCount(state.hand, katConfig)).toBe(5);
 
-    // Seat 2 desteden çeker, 105 puan açıp discard dener -> baraj (106) sağlanmadığı için geri alınır
+    // Seat 2 desteden çeker, 135 puan açıp discard dener -> baraj (136) sağlanmadığı için geri alınır
     res = applyOkey101Action(state, { type: 'draw_from_deck', seat: 2 });
     expect(res.ok).toBe(true);
     res = applyOkey101Action(res.state, {
@@ -326,6 +328,7 @@ describe('101 Okey — Açış, Katlamalı ve Çift Açan Kısıtları', () => {
         s2m1.map((t) => t.id),
         s2m2.map((t) => t.id),
         s2m3.map((t) => t.id),
+        s2m4.map((t) => t.id),
       ],
     });
     expect(res.ok).toBe(true);
@@ -341,7 +344,7 @@ describe('101 Okey — Açış, Katlamalı ve Çift Açan Kısıtları', () => {
       expect(res.reverted).toBe(true);
     }
     expect(res.state.hand.openStatus[2]).toBe('none');
-    expect(res.state.hand.hands[2]).toHaveLength(12); // geri dönmüş + çekilen
+    expect(res.state.hand.hands[2]).toHaveLength(15); // geri dönmüş (14) + çekilen (1)
 
     // Seat 2 açmadan taş atar
     res = applyOkey101Action(res.state, {
@@ -370,7 +373,7 @@ describe('101 Okey — Açış, Katlamalı ve Çift Açan Kısıtları', () => {
     expect(res.ok).toBe(true);
     expect(res.state.hand.highestPairOpen).toBe(5);
     expect(getRequiredPairOpenCount(res.state.hand, katConfig)).toBe(6);
-    expect(getRequiredMeldOpenPoints(res.state.hand, katConfig)).toBe(106);
+    expect(getRequiredMeldOpenPoints(res.state.hand, katConfig)).toBe(136);
   });
 
   it('çiftle açanın seri/grup peri açma denemesini reddeder; ama yeni çift açabilir, masaya işleyebilir ve okey alabilir', () => {

@@ -61,7 +61,7 @@ export const STANDARD_OKEY_101_CONFIG: Readonly<Okey101RuleConfig> =
   Object.freeze({
     totalHands: 5,
     paired: false,
-    katlamali: false,
+    katlamali: true,
     penaltiesEnabled: true,
     allowWrap12131: false,
     handSize: 21,

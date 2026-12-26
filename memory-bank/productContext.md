@@ -1,10 +1,10 @@
 # Ürün Bağlamı (Product Context)
 
 ## Neden Bu Proje?
-Arkadaş gruplarının kurulum veya sunucu gerektirmeden, yalnızca bir tarayıcı linkiyle masaüstü tarayıcıda gerçek masa kurallarına sadık Düz Okey ve 101 Okey oynayabilmesi; renk körlüğü yaşayan kullanıcılar dahil herkesin taşları ve oyun durumunu hatasız ayırt edebilmesi.
+Arkadaş gruplarının kurulum veya sunucu gerektirmeden, yalnızca bir tarayıcı linkiyle masaüstü ve yatay mobil tarayıcıda gerçek masa kurallarına sadık Düz Okey ve 101 Okey oynayabilmesi; renk körlüğü yaşayan kullanıcılar dahil herkesin taşları ve oyun durumunu hatasız ayırt edebilmesi.
 
 ## Kullanıcı Deneyimi İlkeleri
-- **Masaüstü Odaklı Sürükle-Bırak:** 2 sıralı geniş ıstaka, 22 taşın rahatça dizilebildiği ferah yerleşim, hızlı "Seri diz" / "Çift diz" düğmeleri ve anlık el puanı göstergesi (101).
-- **Tam Erişilebilirlik:** Hiçbir oyun bilgisi yalnızca renkle iletilmez. Taşlarda her renk sabit bir harf (`A/B/C/D`) veya sembol (`▲/●/■/★`) taşır; sıra göstergesi, geçerli/geçersiz hamleler ve grafik çizgileri de renk dışı işaretlerle (ikon, metin, çizgi stili) ayrılır.
-- **Gerçek Masa Esnekliği:** Host maç öncesi tüm kural ve puanları özelleştirebilir, standart ayar dışındaki maçlar otomatik olarak "sıralama dışı" etiketlenir. Kopma veya mola durumunda bot devreye girer; gerçek masadaki gibi koltuk devralma (puanı devral / devralma) yapılabilir.
-- **Kalıcı ve Sunucusuz İstatistik:** Tüm maç kayıtları IndexedDB'de tutulur, oyuncular birbirine bağlandığında maç kimliği üzerinden otomatik ve çiftsiz senkronize olur; profil ve maç arşivi JSON ile yedeklenebilir.
+- **Sade Gerçek Okey Masası (Sabit 1280×720):** Üst şerit, işlem şeridi veya oyuncu kutusu kalabalığı yoktur. Tek sabit `1280×720` sahne oranı korunarak ekrana ölçeklenir, boşluklar `#24384A` masa renginde kalır. Mobilde yalnızca yatay ekran desteklenir (dikeyde `"Telefonu yatay çevir"`), geri tuşu/kaydırma oyundan çıkarmaz.
+- **Gerçek Masa Hissi ve Zihinsel Hesap:** Per toplamı, çift sayısı, per çizgisi veya geçerlilik ipucu hiçbir yerde gösterilmez; per hesabını oyuncu yapar. Tek `"Diz"` düğmesi seçilen taşları seçilen sırayla yan yana blok yapar, öneri yapmaz. Masadaki perler her oyuncunun kendi tarafında ve yönünde görüntülenir; işleme ve okey alma büyük, düz per panelinden yapılır (ıstaka görünür ve kullanılabilir kalır).
+- **Tam Erişilebilirlik:** Hiçbir oyun bilgisi yalnızca renkle iletilmez; uyarı ve seçimlerde kırmızı/yeşil kullanılmaz. Taşlarda her renk sabit bir harf (`A/B/C/D`) veya sembol (`▲/●/■/★`) taşır; gerçek okey kalın altın şeritle (iç/dış ince koyu çizgi), sahte okey ortada büyük siyah yonca benzeri motifle ayrılır. Kalın beyaz çerçeve yalnızca sıra, seçili taş ve bırakma alanında kullanılır.
+- **Dayanıklı Sunucusuz Çok Oyunculu ve Kalıcı İstatistik (Aşama 4–5):** Yetkili host olmadan eşler arası ağda arka plan yürütücüsü, sürüm+özet kopyalama, kopmada otomatik duraklatma/devralma, çoğunluk onayı ve IndexedDB üzerinden çiftsiz maç arşivi senkronizasyonu.
