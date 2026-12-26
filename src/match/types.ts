@@ -95,9 +95,6 @@ export interface MatchRecord {
   readonly mode: GameMode;
   readonly paired: boolean;
   readonly config: RuleConfig;
-  readonly isStandardConfig: boolean;
-  /** Standart ayar + 4 insanla başlamış maç */
-  readonly isRanked: boolean;
   /** Başlangıçta en az 1 bot koltuğu olan maç */
   readonly isBotMatch: boolean;
   readonly players: readonly [

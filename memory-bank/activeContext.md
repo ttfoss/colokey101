@@ -13,6 +13,7 @@
   - Ekran kilidi/uygulama değişimi (`visibilitychange`/`pagehide`) ve kopmalarda oyun anında durur; 60 sn sonra `"Botla devam"` çoğunluk oylaması açılır; mola (2+ insan veya tek insanda 1 istek, 1 dk, erken bitirme, tekrarlanabilir) ve koltuk devralma (çoğunluk onayı, (a) puanı devral / (b) devralma, baştan bot koltuğu istatistik dışı, `"Masa dolu"`) eklendi.
 - **Profil, IndexedDB Maç Kaydı ve P2P Senkronizasyon (`src/storage/`, `src/net/matchSync.ts`):**
   - İlk girişte ad seçimi ve kalıcı `playerId`, profil dışa/içe aktarımı, `IndexedDbMatchStore` (`mode: "101"`, `matchId` tekilliği), tam JSON yedek alma/yükleme ve eşler bağlanınca çiftsiz P2P maç kaydı birleştirme eklendi.
+  - Sıralama içi / dışı ayrımı tamamen kaldırıldı (`isStandardRuleConfig`, `isRanked`, `isStandardConfig` ve ilgili rozetler silindi); her maç kural ayarından bağımsız olarak sıralamaya dahildir (4 insan maçları ana tabloda, botlu maçlar `"Botlara karşı"` sekmesinde).
 - **Arayüz Entegrasyonu (`src/ui/`):**
   - Masa, ıstaka, köşe taşları, per alanları ve per paneli aktif koltuk (`mySeat`) perspektifine göre döndürüldü; başkasının hamlesinde ıstaka DOM izolasyonu korundu.
   - Çok oyunculu oda lobisi, link kopyalama, küçük `"Oylamalar"` düğmesi/penceresi, kompakt duraklatma/mola şeridi ve koltuk devralma ekranı kırmızı/yeşil kullanmadan eklendi.

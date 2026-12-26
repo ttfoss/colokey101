@@ -4,7 +4,6 @@ import {
   PENALTY_STEP,
   RuleConfig,
   createStandardRuleConfig,
-  isStandardRuleConfig,
   parseRuleConfig,
   serializeRuleConfig,
 } from '../config/ruleConfig';
@@ -31,7 +30,6 @@ export interface RenderSettingsModalParams {
  * - Maç öncesi tüm kurallar ve puanlar değiştirilebilir, adla kaydedilip
  *   JSON olarak dışa/içe aktarılabilir, standarda dönülebilir.
  * - Oyun başlayınca kurallar kilitlenir (yalnızca harf/sembol ve ses değişebilir).
- * - Standarttan farklı ayarda "Sıralama dışı" etiketi görünür.
  */
 export function renderSettingsModal(
   params: RenderSettingsModalParams,
@@ -55,16 +53,11 @@ export function renderSettingsModal(
   const card = document.createElement('div');
   card.className = 'modal-card modal-card--settings';
 
-  const isStd = isStandardRuleConfig(config);
-
   const head = document.createElement('div');
   head.className = 'modal-card__head';
   head.innerHTML = `
     <div class="settings-head-left">
       <h2 class="modal-card__title">Ayarlar</h2>
-      <span class="rule-badge ${isStd ? 'rule-badge--std' : 'rule-badge--unranked'}">
-        ${isStd ? 'Standart (Sıralamaya dahil)' : '▲ Sıralama dışı'}
-      </span>
       ${locked ? '<span class="rule-badge rule-badge--locked">🔒 Oyun başladı — kurallar kilitli</span>' : ''}
     </div>
   `;

@@ -143,7 +143,6 @@ export class IndexedDbMatchStore implements MatchRecordRepository {
             keyPath: 'matchId',
           });
           store.createIndex('playedAt', 'playedAt', { unique: false });
-          store.createIndex('isRanked', 'isRanked', { unique: false });
           store.createIndex('isBotMatch', 'isBotMatch', { unique: false });
         }
       };

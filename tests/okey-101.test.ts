@@ -1306,7 +1306,7 @@ describe('101 Okey — Cezalar, Puanlama, Çarpanlar, Deste Bitişi ve Eşli Oyu
       totalScores: res.state.scores,
       hands: res.state.completedHands,
     });
-    expect(record.isStandardConfig).toBe(false); // totalHands: 2
+    expect(record.mode).toBe('101');
     expect(record.players[2].isWinner).toBe(true);
     expect(record.players[2].netScore).toBeGreaterThan(0);
   });

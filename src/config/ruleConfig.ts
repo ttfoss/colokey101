@@ -71,33 +71,6 @@ export function createStandardRuleConfig(options?: {
   };
 }
 
-/**
- * Karar #23, #24 ve Madde 6:
- * - Eşli oyun (paired) ve ceza ayarları (penaltiesEnabled, discardOkeyPenalty,
- *   discardIslekPenalty, okeyStolenPenalty, discardTenFoldPenaltyEnabled) sıralama dışı sayılmaz.
- * - Diğer kurallardan herhangi biri standarttan farklıysa maç sıralama dışı olur.
- */
-export function isStandardRuleConfig(config: RuleConfig): boolean {
-  const a = config.okey101;
-  const b = STANDARD_OKEY_101_CONFIG;
-  return (
-    a.totalHands === b.totalHands &&
-    a.katlamali === b.katlamali &&
-    a.allowWrap12131 === b.allowWrap12131 &&
-    a.pairLayoffEnabled === b.pairLayoffEnabled &&
-    a.handSize === b.handSize &&
-    a.minOpenPoints === b.minOpenPoints &&
-    a.minOpenPairs === b.minOpenPairs &&
-    a.winScore === b.winScore &&
-    a.unopenedScore === b.unopenedScore &&
-    a.remainingOkeyScore === b.remainingOkeyScore &&
-    a.pairOpenMultiplier === b.pairOpenMultiplier &&
-    a.pairWinMultiplier === b.pairWinMultiplier &&
-    a.okeyWinMultiplier === b.okeyWinMultiplier &&
-    a.eldenWinMultiplier === b.eldenWinMultiplier
-  );
-}
-
 export function serializeRuleConfig(config: RuleConfig): string {
   return JSON.stringify(config, null, 2);
 }

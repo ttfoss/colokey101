@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import {
   STANDARD_OKEY_101_CONFIG,
   createStandardRuleConfig,
-  isStandardRuleConfig,
   parseRuleConfig,
   serializeRuleConfig,
 } from '../src/config';
@@ -58,13 +57,11 @@ function makeParticipants(
 }
 
 describe('RuleConfig ve Standart Ayarlar', () => {
-  it('standart 101 ayarlarını mode="101" ile doğru üretir ve tanır', () => {
+  it('standart 101 ayarlarını mode="101" ile doğru üretir', () => {
     const okey101Unpaired = createStandardRuleConfig({ paired: false });
     const okey101Paired = createStandardRuleConfig({ paired: true });
     expect(okey101Unpaired.mode).toBe('101');
     expect(okey101Paired.mode).toBe('101');
-    expect(isStandardRuleConfig(okey101Unpaired)).toBe(true);
-    expect(isStandardRuleConfig(okey101Paired)).toBe(true);
     expect(okey101Unpaired.okey101.totalHands).toBe(5);
     expect(okey101Unpaired.okey101.allowWrap12131).toBe(true);
     expect(okey101Unpaired.okey101.pairLayoffEnabled).toBe(true);
@@ -74,36 +71,28 @@ describe('RuleConfig ve Standart Ayarlar', () => {
     expect(okey101Unpaired.okey101.discardTenFoldPenaltyEnabled).toBe(true);
   });
 
-  it('yalnızca ceza ayarları değiştirildiğinde maç yine sıralamaya girer; diğer kural değişimleri sıralama dışı sayılır (Madde 6)', () => {
-    const customPenaltiesOnly = {
+  it('özel ayarlı 101 maçı da eksiksiz maç kaydı üretir', () => {
+    const customConfig = {
       ...createStandardRuleConfig(),
       okey101: {
         ...STANDARD_OKEY_101_CONFIG,
-        discardOkeyPenalty: 303,
-        discardIslekPenalty: 0,
-        okeyStolenPenalty: 505,
-        discardTenFoldPenaltyEnabled: false,
+        totalHands: 3,
+        katlamali: false,
+        pairLayoffEnabled: false,
+        allowWrap12131: false,
       },
     };
-    expect(isStandardRuleConfig(customPenaltiesOnly)).toBe(true);
-
-    const custom101Kat = {
-      ...createStandardRuleConfig(),
-      okey101: { ...STANDARD_OKEY_101_CONFIG, katlamali: false },
-    };
-    expect(isStandardRuleConfig(custom101Kat)).toBe(false);
-
-    const custom101PairLayoff = {
-      ...createStandardRuleConfig(),
-      okey101: { ...STANDARD_OKEY_101_CONFIG, pairLayoffEnabled: false },
-    };
-    expect(isStandardRuleConfig(custom101PairLayoff)).toBe(false);
-
-    const custom101Wrap = {
-      ...createStandardRuleConfig(),
-      okey101: { ...STANDARD_OKEY_101_CONFIG, allowWrap12131: false },
-    };
-    expect(isStandardRuleConfig(custom101Wrap)).toBe(false);
+    const record = buildMatchRecord({
+      matchId: 'm-custom',
+      playedAt: '2026-12-26T10:00:00.000Z',
+      config: customConfig,
+      participants: makeParticipants(false),
+      totalScores: [-101, 150, 200, 250],
+      hands: [],
+    });
+    expect(record.mode).toBe('101');
+    expect(record.config).toEqual(customConfig);
+    expect(record.isBotMatch).toBe(false);
   });
 
   it('JSON dışa/içe aktarımında birebir korunur ve geçersiz modu reddeder', () => {
@@ -144,7 +133,6 @@ describe('Maç Sonucu ve Net Puan Hesaplaması (Karar #26 & #27)', () => {
     });
 
     expect(record.mode).toBe('101');
-    expect(record.isRanked).toBe(true);
     expect(record.isBotMatch).toBe(false);
 
     // Ali: rakip ort = (202+100)/2 = 151 -> 151 - (-101) = +252
@@ -165,7 +153,7 @@ describe('Maç Sonucu ve Net Puan Hesaplaması (Karar #26 & #27)', () => {
     expect(team13.isWinner).toBe(false);
   });
 
-  it('botlu standart 101 maçı mode="101", isBotMatch=true ve isRanked=false olur', () => {
+  it('botlu 101 maçı mode="101" ve isBotMatch=true olur', () => {
     const record = buildMatchRecord({
       matchId: 'm-bot',
       playedAt: '2026-12-26T10:00:00.000Z',
@@ -175,8 +163,6 @@ describe('Maç Sonucu ve Net Puan Hesaplaması (Karar #26 & #27)', () => {
       hands: [],
     });
     expect(record.mode).toBe('101');
-    expect(record.isStandardConfig).toBe(true);
     expect(record.isBotMatch).toBe(true);
-    expect(record.isRanked).toBe(false);
   });
 });

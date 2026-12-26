@@ -1,5 +1,5 @@
 import { chooseOkey101BotAction, extractOkey101BotView } from '../ai';
-import { RuleConfig, isStandardRuleConfig } from '../config/ruleConfig';
+import { RuleConfig } from '../config/ruleConfig';
 import { OkeySpec, Tile } from '../core/types';
 import { buildMatchRecord } from '../match/scoring';
 import {
@@ -2153,13 +2153,6 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
     limitEl.className = 'table-center__limit';
     limitEl.textContent = `Açma ${reqPts} · Çift ${reqPairs}`;
     center.appendChild(limitEl);
-
-    if (!isStandardRuleConfig(activeCfg)) {
-      const unranked = document.createElement('div');
-      unranked.className = 'table-center__unranked';
-      unranked.textContent = 'Sıralama dışı';
-      center.appendChild(unranked);
-    }
 
     felt.appendChild(center);
 

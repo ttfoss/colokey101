@@ -236,18 +236,6 @@ body {
   white-space: nowrap;
 }
 
-.rule-badge--std {
-  background: #2b455c;
-  color: #f4ecdc;
-  border: 1.5px solid rgba(244, 236, 220, 0.45);
-}
-
-.rule-badge--unranked {
-  background: #f2b84b;
-  color: #1c1404;
-  border: 1.5px solid #ffffff;
-}
-
 .rule-badge--locked {
   background: rgba(16, 27, 37, 0.75);
   color: #cbd5df;
@@ -413,15 +401,6 @@ body {
   font-weight: 700;
   color: rgba(244, 236, 220, 0.9);
   white-space: nowrap;
-}
-
-.table-center__unranked {
-  font-size: 11px;
-  font-weight: 800;
-  color: #1c1404;
-  background: #f2b84b;
-  padding: 1px 8px;
-  border-radius: 6px;
 }
 
 /* --- 4 KÖŞE: YALNIZCA ATILAN TAŞLAR (İSİM YOK) --- */

@@ -1,4 +1,4 @@
-import { RuleConfig, isStandardRuleConfig } from '../config/ruleConfig';
+import { RuleConfig } from '../config/ruleConfig';
 import {
   HandRecord,
   MatchParticipantInput,
@@ -65,9 +65,7 @@ export interface BuildMatchRecordParams {
 export function buildMatchRecord(params: BuildMatchRecordParams): MatchRecord {
   const { matchId, playedAt, config, participants, totalScores, hands } = params;
   const paired = config.okey101.paired;
-  const isStandardConfig = isStandardRuleConfig(config);
   const isBotMatch = participants.some((p) => p.startedAsBot);
-  const isRanked = isStandardConfig && !isBotMatch;
 
   const netScores = calculateIndividualNetScores(paired, totalScores);
 
@@ -150,8 +148,6 @@ export function buildMatchRecord(params: BuildMatchRecordParams): MatchRecord {
     mode: '101',
     paired,
     config,
-    isStandardConfig,
-    isRanked,
     isBotMatch,
     players,
     ...(teams ? { teams } : {}),

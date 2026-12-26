@@ -1,4 +1,4 @@
-import { RuleConfig, isStandardRuleConfig } from '../config/ruleConfig';
+import { RuleConfig } from '../config/ruleConfig';
 import { SeatIndex, TEAM_SEAT_PAIRS } from '../match/types';
 import {
   RoomState,
@@ -268,7 +268,6 @@ export function renderLobbyView(params: RenderLobbyParams): HTMLDivElement {
   // --- 3) ÇOK OYUNCULU ODA LOBİSİ ---
   if (roomState && roomState.phase === 'lobby') {
     const activeConfig = roomState.config;
-    const isStd = isStandardRuleConfig(activeConfig);
     const isPaired = activeConfig.okey101.paired;
     const isCreator = roomState.creatorPlayerId === profile.playerId;
     const mySlot = mySeat !== null ? roomState.seats[mySeat] : null;
@@ -282,9 +281,6 @@ export function renderLobbyView(params: RenderLobbyParams): HTMLDivElement {
           Bağlı cihaz: ${connectedPeerCount + 1} · Herkes "Hazır" deyince oyun başlar, boş koltuklara bot oturur
         </div>
       </div>
-      <span class="rule-badge ${isStd ? 'rule-badge--std' : 'rule-badge--unranked'}">
-        ${isStd ? 'Standart' : '▲ Sıralama dışı'}
-      </span>
     `;
     panel.appendChild(head);
 
@@ -413,7 +409,6 @@ export function renderLobbyView(params: RenderLobbyParams): HTMLDivElement {
   }
 
   // --- 4) ANA LOBİ (TEK CİHAZ + ODA KUR / ODAYA KATIL) ---
-  const isStd = isStandardRuleConfig(config);
   const isPaired = config.okey101.paired;
 
   const head = document.createElement('div');
@@ -423,11 +418,7 @@ export function renderLobbyView(params: RenderLobbyParams): HTMLDivElement {
       <h1 class="lobby-title">101 Okey</h1>
       <div class="lobby-sub">21/22 taş · ${config.okey101.totalHands} el · Kayıtlı maç: ${savedMatchCount}</div>
     </div>
-    <div class="lobby-head__right">
-      <span class="rule-badge ${isStd ? 'rule-badge--std' : 'rule-badge--unranked'}">
-        ${isStd ? 'Standart' : '▲ Sıralama dışı'}
-      </span>
-    </div>
+    <div class="lobby-head__right"></div>
   `;
 
   const profileBtn = document.createElement('button');
