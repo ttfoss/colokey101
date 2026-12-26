@@ -219,9 +219,9 @@ function dealHand(
 export function createOkey101Match(
   options: CreateOkey101MatchOptions = {},
 ): Okey101MatchState {
-  const config = options.config ?? createStandardRuleConfig('okey-101');
-  if (config.mode !== 'okey-101') {
-    throw new Error('101 Okey motoru yalnızca okey-101 modunda başlatılabilir.');
+  const config = options.config ?? createStandardRuleConfig();
+  if (config.mode !== '101') {
+    throw new Error('101 Okey motoru yalnızca 101 modunda başlatılabilir.');
   }
 
   const rng = options.rng ?? Math.random;

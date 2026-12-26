@@ -147,40 +147,6 @@ body {
   margin-top: 3px;
 }
 
-.lobby-mode-row {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 12px;
-}
-
-.lobby-mode-btn {
-  padding: 14px 16px;
-  border-radius: 10px;
-  border: 2.5px solid rgba(244, 236, 220, 0.24);
-  background: rgba(36, 56, 74, 0.55);
-  color: #f4ecdc;
-  text-align: left;
-  cursor: pointer;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.lobby-mode-btn strong {
-  font-size: 18px;
-  font-weight: 900;
-}
-
-.lobby-mode-btn span {
-  font-size: 13px;
-  color: #cbd5df;
-}
-
-.lobby-mode-btn--active {
-  border-color: #ffffff;
-  background: #2f4b64;
-}
-
 .lobby-body-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -386,7 +352,7 @@ body {
   color: #f4ecdc;
 }
 
-/* --- MERKEZ: DESTE + GÖSTERGE + (101 LİMİT / DÜZ OKEY BİTİR) --- */
+/* --- MERKEZ: DESTE + GÖSTERGE + AÇMA LİMİTİ --- */
 .table-center {
   position: absolute;
   left: 500px;
@@ -440,25 +406,6 @@ body {
   font-size: 24px;
   font-weight: 900;
   line-height: 1;
-}
-
-.finish-drop-zone {
-  width: 64px;
-  height: 72px;
-  border-radius: 8px;
-  border: 2.5px dashed #ffffff;
-  background: rgba(255, 255, 255, 0.08);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 13px;
-  font-weight: 900;
-  color: #f4ecdc;
-  cursor: pointer;
-}
-
-.finish-drop-zone.is-hovered {
-  background: rgba(91, 164, 245, 0.3);
 }
 
 .table-center__limit {

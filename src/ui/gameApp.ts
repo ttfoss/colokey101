@@ -1,23 +1,13 @@
 import {
-  chooseDuzOkeyBotAction,
   chooseOkey101BotAction,
-  extractDuzOkeyBotView,
   extractOkey101BotView,
 } from '../ai';
 import {
-  GameMode,
   RuleConfig,
   isStandardRuleConfig,
 } from '../config/ruleConfig';
-import { isIndicatorMatch } from '../core/tiles';
 import { OkeySpec, Tile } from '../core/types';
 import { SEATS, SeatIndex, TEAM_SEAT_PAIRS } from '../match/types';
-import {
-  DuzOkeyMatchState,
-  applyDuzOkeyAction,
-  buildDuzOkeyHandBreakdown,
-  createDuzOkeyMatch,
-} from '../modes/duz-okey';
 import {
   Okey101MatchState,
   PlayerOpenStatus,
@@ -69,10 +59,6 @@ const DICE_SVG = `
   </svg>
 `;
 
-type ActiveMatch =
-  | { readonly mode: 'okey-101'; state: Okey101MatchState }
-  | { readonly mode: 'duz-okey'; state: DuzOkeyMatchState };
-
 type ActiveModal = null | 'open' | 'scores' | 'settings' | 'confirm-exit';
 
 interface AmbiguousLayoffState {
@@ -97,7 +83,7 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
   let prefs: UiPreferences = loadUiPreferences();
   let config: RuleConfig = loadLastRuleConfig();
   let screen: 'lobby' | 'game' = 'lobby';
-  let match: ActiveMatch | null = null;
+  let match: Okey101MatchState | null = null;
 
   // Istaka durumu (yerel; başkasının hamlesi bozmaz, başarısız açışta/geri bırakmada korunur)
   let rackSlots: RackSlots = createEmptyRackSlots();
@@ -129,7 +115,7 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
     isDragging: boolean;
     ghostEl: HTMLDivElement | null;
     hoverSlotIndex: number | null;
-    hoverDropZone: 'discard' | 'finish' | 'return-discard' | null;
+    hoverDropZone: 'discard' | 'return-discard' | null;
     hoverPanelTarget: string | null;
     hoverPanelPairSeat: SeatIndex | null;
   } | null = null;
@@ -159,7 +145,7 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
 
   const getHumanHand = (): readonly Tile[] => {
     if (!match) return [];
-    return match.state.hand.hands[0];
+    return match.hand.hands[0];
   };
 
   const getHumanTileMap = (): Map<number, Tile> => {
@@ -170,7 +156,7 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
 
   const getCurrentOkeySpec = (): OkeySpec | null => {
     if (!match) return null;
-    return match.state.hand.okeySpec;
+    return match.hand.okeySpec;
   };
 
   const syncRackAfterStateChange = (resetArrangement = false): void => {
@@ -214,7 +200,7 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
 
   const checkTurnChime = (): void => {
     if (!match) return;
-    const h = match.state.hand;
+    const h = match.hand;
     if (h.phase === 'hand_over' || h.phase === 'match_over') return;
     const key = `${h.handNumber}:${h.currentSeat}:${h.phase}`;
     if (key !== lastNotifiedTurnKey) {
@@ -224,7 +210,7 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
         (h.phase === 'waiting_draw' ||
           (h.handNumber >= 1 &&
             h.startingSeat === 0 &&
-            (h.phase === 'playing' || h.phase === 'waiting_discard')))
+            h.phase === 'playing'))
       ) {
         playTurnChime(prefs.soundEnabled);
       }
@@ -234,7 +220,7 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
   const scheduleBotIfNeeded = (): void => {
     clearBotTimer();
     if (screen !== 'game' || !match) return;
-    const h = match.state.hand;
+    const h = match.hand;
     if (h.phase === 'hand_over' || h.phase === 'match_over') return;
     if (h.currentSeat === 0) return;
 
@@ -248,49 +234,29 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
 
   const executeBotStep = (): void => {
     if (screen !== 'game' || !match) return;
-    const h = match.state.hand;
+    const h = match.hand;
     if (h.phase === 'hand_over' || h.phase === 'match_over') return;
     if (h.currentSeat === 0) return;
 
-    if (match.mode === 'okey-101') {
-      const seat = match.state.hand.currentSeat;
-      const view = extractOkey101BotView(match.state, seat);
-      const action = chooseOkey101BotAction(view);
-      const res = applyOkey101Action(match.state, action);
-      if (res.ok) {
-        match.state = res.state;
-        const ended =
-          match.state.hand.phase === 'hand_over' ||
-          match.state.hand.phase === 'match_over';
-        if (ended) {
-          cancelActiveDrag();
-          meldPanelSeat = null;
-          ambiguousLayoff = null;
-          activeModal = null;
-        }
-        checkTurnChime();
-        // Başkasının hamlesinde ıstaka DOM'u ve sürükleme katmanı yeniden çizilmez!
-        renderTableAndOverlaysOnly();
-        scheduleBotIfNeeded();
+    const seat = h.currentSeat;
+    const view = extractOkey101BotView(match, seat);
+    const action = chooseOkey101BotAction(view);
+    const res = applyOkey101Action(match, action);
+    if (res.ok) {
+      match = res.state;
+      const ended =
+        match.hand.phase === 'hand_over' ||
+        match.hand.phase === 'match_over';
+      if (ended) {
+        cancelActiveDrag();
+        meldPanelSeat = null;
+        ambiguousLayoff = null;
+        activeModal = null;
       }
-    } else {
-      const seat = match.state.hand.currentSeat;
-      const view = extractDuzOkeyBotView(match.state, seat);
-      const action = chooseDuzOkeyBotAction(view);
-      const res = applyDuzOkeyAction(match.state, action);
-      if (res.ok) {
-        match.state = res.state;
-        const ended =
-          match.state.hand.phase === 'hand_over' ||
-          match.state.hand.phase === 'match_over';
-        if (ended) {
-          cancelActiveDrag();
-          activeModal = null;
-        }
-        checkTurnChime();
-        renderTableAndOverlaysOnly();
-        scheduleBotIfNeeded();
-      }
+      checkTurnChime();
+      // Başkasının hamlesinde ıstaka DOM'u ve sürükleme katmanı yeniden çizilmez!
+      renderTableAndOverlaysOnly();
+      scheduleBotIfNeeded();
     }
   };
 
@@ -303,24 +269,11 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
     activeModal = null;
     menuOpen = false;
 
-    if (config.mode === 'okey-101') {
-      match = {
-        mode: 'okey-101',
-        state: createOkey101Match({
-          config,
-          dealerSeat: randomDealer,
-          seatPlayerIds: ['human-0', 'bot-1', 'bot-2', 'bot-3'],
-        }),
-      };
-    } else {
-      match = {
-        mode: 'duz-okey',
-        state: createDuzOkeyMatch({
-          config,
-          dealerSeat: randomDealer,
-        }),
-      };
-    }
+    match = createOkey101Match({
+      config,
+      dealerSeat: randomDealer,
+      seatPlayerIds: ['human-0', 'bot-1', 'bot-2', 'bot-3'],
+    });
 
     screen = 'game';
     syncRackAfterStateChange(true);
@@ -337,129 +290,66 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
     activeModal = null;
     lastNotifiedTurnKey = '';
 
-    if (match.mode === 'okey-101') {
-      const res = applyOkey101Action(match.state, { type: 'start_next_hand' });
-      if (res.ok) {
-        match.state = res.state;
-        syncRackAfterStateChange(true);
-        checkTurnChime();
-        render();
-        scheduleBotIfNeeded();
-      }
-    } else {
-      const res = applyDuzOkeyAction(match.state, { type: 'start_next_hand' });
-      if (res.ok) {
-        match.state = res.state;
-        syncRackAfterStateChange(true);
-        checkTurnChime();
-        render();
-        scheduleBotIfNeeded();
-      }
+    const res = applyOkey101Action(match, { type: 'start_next_hand' });
+    if (res.ok) {
+      match = res.state;
+      syncRackAfterStateChange(true);
+      checkTurnChime();
+      render();
+      scheduleBotIfNeeded();
     }
   };
 
   // --- MOTOR HAMLE YARDIMCILARI ---
   const dispatchHumanDraw = (source: 'deck' | 'discard'): void => {
     if (!match) return;
-    if (match.mode === 'okey-101') {
-      const res = applyOkey101Action(match.state, {
-        type: source === 'deck' ? 'draw_from_deck' : 'draw_from_discard',
-        seat: 0,
-      });
-      if (!res.ok) {
-        showNotice(res.error);
-        return;
-      }
-      match.state = res.state;
-      turnStartRackSlots = null;
-      syncRackAfterStateChange(false);
-      render();
-    } else {
-      const res = applyDuzOkeyAction(match.state, {
-        type: source === 'deck' ? 'draw_from_deck' : 'draw_from_discard',
-        seat: 0,
-      });
-      if (!res.ok) {
-        showNotice(res.error);
-        return;
-      }
-      match.state = res.state;
-      turnStartRackSlots = null;
-      syncRackAfterStateChange(false);
-      render();
+    const res = applyOkey101Action(match, {
+      type: source === 'deck' ? 'draw_from_deck' : 'draw_from_discard',
+      seat: 0,
+    });
+    if (!res.ok) {
+      showNotice(res.error);
+      return;
     }
+    match = res.state;
+    turnStartRackSlots = null;
+    syncRackAfterStateChange(false);
+    render();
   };
 
   const dispatchHumanDiscard = (tileId: number): void => {
     if (!match) return;
-    if (match.mode === 'okey-101') {
-      const res = applyOkey101Action(match.state, {
-        type: 'discard',
-        seat: 0,
-        tileId,
-      });
-      if (!res.ok) {
-        match.state = res.state;
-        if (res.reverted) {
-          restoreRackAfterRevert();
-        } else {
-          syncRackAfterStateChange(false);
-        }
-        const msg = res.reverted ? 'Baraj tutmuyor' : res.error;
-        showNotice(msg);
-        render();
-        return;
-      }
-      match.state = res.state;
-      turnStartRackSlots = null;
-      selectedTileIds = [];
-      ambiguousLayoff = null;
-      syncRackAfterStateChange(false);
-      if (
-        match.state.hand.phase === 'hand_over' ||
-        match.state.hand.phase === 'match_over'
-      ) {
-        meldPanelSeat = null;
-      }
-      checkTurnChime();
-      render();
-      scheduleBotIfNeeded();
-    } else {
-      const res = applyDuzOkeyAction(match.state, {
-        type: 'discard',
-        seat: 0,
-        tileId,
-      });
-      if (!res.ok) {
-        showNotice(res.error);
-        render();
-        return;
-      }
-      match.state = res.state;
-      selectedTileIds = [];
-      syncRackAfterStateChange(false);
-      checkTurnChime();
-      render();
-      scheduleBotIfNeeded();
-    }
-  };
-
-  const dispatchHumanDuzFinish = (tileId: number): void => {
-    if (!match || match.mode !== 'duz-okey') return;
-    const res = applyDuzOkeyAction(match.state, {
-      type: 'finish',
+    const res = applyOkey101Action(match, {
+      type: 'discard',
       seat: 0,
       tileId,
     });
     if (!res.ok) {
-      showNotice(res.error);
+      match = res.state;
+      if (res.reverted) {
+        restoreRackAfterRevert();
+      } else {
+        syncRackAfterStateChange(false);
+      }
+      const msg = res.reverted ? 'Baraj tutmuyor' : res.error;
+      showNotice(msg);
       render();
       return;
     }
-    match.state = res.state;
+    match = res.state;
+    turnStartRackSlots = null;
     selectedTileIds = [];
+    ambiguousLayoff = null;
     syncRackAfterStateChange(false);
+    if (
+      match.hand.phase === 'hand_over' ||
+      match.hand.phase === 'match_over'
+    ) {
+      meldPanelSeat = null;
+    }
+    checkTurnChime();
     render();
+    scheduleBotIfNeeded();
   };
 
   const dispatchHumanPanelDrop = (
@@ -467,8 +357,8 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
     targetKey: string,
     clickedWildcardSlot = false,
   ): void => {
-    if (!match || match.mode !== 'okey-101') return;
-    const h = match.state.hand;
+    if (!match) return;
+    const h = match.hand;
     if (h.currentSeat !== 0 || h.phase !== 'playing') {
       showNotice('İşleme yapmak için sıranızda taş çekmiş olmalısınız.');
       return;
@@ -483,7 +373,7 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
 
     if (kind === 'pair') {
       captureTurnStartRackIfUnset();
-      const res = applyOkey101Action(match.state, {
+      const res = applyOkey101Action(match, {
         type: 'take_okey_from_pair',
         seat: 0,
         pairId: targetId,
@@ -493,7 +383,7 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
         showNotice(res.error);
         return;
       }
-      match.state = res.state;
+      match = res.state;
       selectedTileIds = [];
       ambiguousLayoff = null;
       syncRackAfterStateChange(false);
@@ -505,7 +395,7 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
       const meld = h.tableMelds.find((m) => m.id === targetId);
       if (!meld) return;
 
-      const allowWrap = match.state.config.okey101.allowWrap12131;
+      const allowWrap = match.config.okey101.allowWrap12131;
       const canTakeOkey = tryTakeOkeyFromMeld(meld, tile, h.okeySpec).valid;
       const startOk =
         meld.type === 'run' &&
@@ -520,7 +410,7 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
       // Öncelik: okey alma (seride çakışmaz; 3'lü grupta okeye tıklandıysa veya tek seçenekse)
       if (canTakeOkey && (clickedWildcardSlot || (!startOk && !endOk && !setOk) || meld.type === 'run')) {
         captureTurnStartRackIfUnset();
-        const res = applyOkey101Action(match.state, {
+        const res = applyOkey101Action(match, {
           type: 'take_okey_from_meld',
           seat: 0,
           meldId: meld.id,
@@ -530,7 +420,7 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
           showNotice(res.error);
           return;
         }
-        match.state = res.state;
+        match = res.state;
         selectedTileIds = [];
         ambiguousLayoff = null;
         syncRackAfterStateChange(false);
@@ -555,7 +445,7 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
           : undefined;
 
       captureTurnStartRackIfUnset();
-      const res = applyOkey101Action(match.state, {
+      const res = applyOkey101Action(match, {
         type: 'layoff_to_meld',
         seat: 0,
         meldId: meld.id,
@@ -566,7 +456,7 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
         showNotice(res.error);
         return;
       }
-      match.state = res.state;
+      match = res.state;
       selectedTileIds = [];
       ambiguousLayoff = null;
       syncRackAfterStateChange(false);
@@ -576,10 +466,10 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
   };
 
   const executeAmbiguousLayoff = (position: 'start' | 'end'): void => {
-    if (!match || match.mode !== 'okey-101' || !ambiguousLayoff) return;
+    if (!match || !ambiguousLayoff) return;
     const { meldId, tileId } = ambiguousLayoff;
     captureTurnStartRackIfUnset();
-    const res = applyOkey101Action(match.state, {
+    const res = applyOkey101Action(match, {
       type: 'layoff_to_meld',
       seat: 0,
       meldId,
@@ -592,15 +482,15 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
       render();
       return;
     }
-    match.state = res.state;
+    match = res.state;
     selectedTileIds = [];
     syncRackAfterStateChange(false);
     render();
   };
 
   const dispatchReturnLeftDiscard = (tileId: number): void => {
-    if (!match || match.mode !== 'okey-101') return;
-    const h = match.state.hand;
+    if (!match) return;
+    const h = match.hand;
     if (h.currentSeat !== 0 || h.phase !== 'playing' || h.turnDrawSource !== 'discard') {
       showNotice('Desteden çekilen taş geri bırakılamaz.');
       return;
@@ -609,7 +499,7 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
       showNotice('Yalnızca yandan aldığınız taşı geri bırakabilirsiniz.');
       return;
     }
-    const res = applyOkey101Action(match.state, {
+    const res = applyOkey101Action(match, {
       type: 'cancel_discard_draw',
       seat: 0,
     });
@@ -617,7 +507,7 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
       showNotice(res.error);
       return;
     }
-    match.state = res.state;
+    match = res.state;
     ambiguousLayoff = null;
     selectedTileIds = [];
     restoreRackAfterRevert();
@@ -629,14 +519,14 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
     targetSeat: SeatIndex,
     pair: readonly [number, number],
   ): void => {
-    if (!match || match.mode !== 'okey-101') return;
-    const h = match.state.hand;
+    if (!match) return;
+    const h = match.hand;
     if (h.currentSeat !== 0 || h.phase !== 'playing') {
       showNotice('Çift işlemek için sıranızda taş çekmiş olmalısınız.');
       return;
     }
     captureTurnStartRackIfUnset();
-    const res = applyOkey101Action(match.state, {
+    const res = applyOkey101Action(match, {
       type: 'layoff_pair_to_pairs_player',
       seat: 0,
       targetSeat,
@@ -646,7 +536,7 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
       showNotice(res.error);
       return;
     }
-    match.state = res.state;
+    match = res.state;
     selectedTileIds = [];
     ambiguousLayoff = null;
     syncRackAfterStateChange(false);
@@ -740,8 +630,8 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
   const findDropZoneAtPoint = (
     clientX: number,
     clientY: number,
-  ): 'discard' | 'finish' | 'return-discard' | null => {
-    for (const zoneName of ['finish', 'return-discard', 'discard'] as const) {
+  ): 'discard' | 'return-discard' | null => {
+    for (const zoneName of ['return-discard', 'discard'] as const) {
       const el = tableLayer.querySelector<HTMLElement>(
         `[data-drop-zone="${zoneName}"]`,
       );
@@ -946,11 +836,6 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
       dispatchHumanDiscard(finished.tile.id);
       return;
     }
-
-    if (finished.hoverDropZone === 'finish') {
-      dispatchHumanDuzFinish(finished.tile.id);
-      return;
-    }
   };
 
   const handleGlobalPointerCancel = (e: PointerEvent): void => {
@@ -975,7 +860,7 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
     seat: 1 | 2 | 3,
     position: 'top' | 'left' | 'right',
   ): HTMLElement => {
-    const h = match!.state.hand;
+    const h = match!.hand;
     const isActive =
       h.phase !== 'hand_over' &&
       h.phase !== 'match_over' &&
@@ -1004,15 +889,13 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
     seat: SeatIndex,
     cornerClass: 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right',
   ): HTMLElement => {
-    const h = match!.state.hand;
+    const h = match!.hand;
     const pile = h.discardPiles[seat];
     const topTile = pile.length > 0 ? pile[pile.length - 1]! : null;
     const okeySpec = h.okeySpec;
 
     const isMyDrawPhase = h.currentSeat === 0 && h.phase === 'waiting_draw';
-    const isMyDiscardPhase =
-      h.currentSeat === 0 &&
-      (h.phase === 'playing' || h.phase === 'waiting_discard');
+    const isMyDiscardPhase = h.currentSeat === 0 && h.phase === 'playing';
 
     const slot = document.createElement('div');
     slot.className = `corner-discard corner-discard--${cornerClass}`;
@@ -1045,17 +928,15 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
       });
     } else if (seat === 3) {
       const canReturnLeftDiscard =
-        match!.mode === 'okey-101' &&
-        match!.state.hand.currentSeat === 0 &&
-        match!.state.hand.phase === 'playing' &&
-        match!.state.hand.turnDrawSource === 'discard';
+        h.currentSeat === 0 &&
+        h.phase === 'playing' &&
+        h.turnDrawSource === 'discard';
 
       if (canReturnLeftDiscard) {
         slot.dataset.dropZone = 'return-discard';
         const selectedMustUse =
           selectedTileIds.length === 1 &&
-          match!.mode === 'okey-101' &&
-          selectedTileIds[0] === match!.state.hand.mustUseTileId;
+          selectedTileIds[0] === h.mustUseTileId;
         slot.classList.add('corner-discard--drop');
         if (topTile && !selectedMustUse) {
           slot.appendChild(
@@ -1122,12 +1003,12 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
   ): HTMLElement => {
     const zone = document.createElement('div');
     zone.className = `meld-zone meld-zone--${side}`;
-    if (!match || match.mode !== 'okey-101') {
+    if (!match) {
       zone.classList.add('meld-zone--empty');
       return zone;
     }
 
-    const h = match.state.hand;
+    const h = match.hand;
     const seatMelds = h.tableMelds.filter((m) => m.ownerSeat === seat);
     const seatPairs = h.tablePairs.filter((pr) => pr.ownerSeat === seat);
 
@@ -1200,11 +1081,11 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
   };
 
   const renderMeldPanel = (): HTMLElement | null => {
-    if (!match || match.mode !== 'okey-101' || meldPanelSeat === null) {
+    if (!match || meldPanelSeat === null) {
       return null;
     }
 
-    const h = match.state.hand;
+    const h = match.hand;
     const activeSeat = meldPanelSeat;
 
     const panel = document.createElement('section');
@@ -1421,8 +1302,7 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
   const renderTableFelt = (): HTMLElement => {
     const felt = document.createElement('main');
     felt.className = 'table-felt';
-    const h = match!.state.hand;
-    const is101 = match!.mode === 'okey-101';
+    const h = match!.hand;
 
     // 3 rakibin ince ahşap ıstaka şeritleri (üst, sol, sağ)
     felt.appendChild(renderOpponentRackStrip(2, 'top'));
@@ -1466,16 +1346,14 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
       dropdown.appendChild(btn);
     };
 
-    addItem('Puan tablosu', is101 ? `El ${h.handNumber}/${config.okey101.totalHands}` : `El ${h.handNumber}`, () => {
+    addItem('Puan tablosu', `El ${h.handNumber}/${config.okey101.totalHands}`, () => {
       activeModal = 'scores';
       render();
     });
-    if (is101) {
-      addItem('Açılan perler', 'Panel', () => {
-        meldPanelSeat = 0;
-        render();
-      });
-    }
+    addItem('Açılan perler', 'Panel', () => {
+      meldPanelSeat = 0;
+      render();
+    });
     addItem('Ayarlar', 'Kilitli', () => {
       activeModal = 'settings';
       render();
@@ -1490,14 +1368,12 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
     felt.appendChild(menuWrap);
 
     // 101'de 4 yönlü açılan per alanları
-    if (is101) {
-      felt.appendChild(renderTableMeldZone(2, 'top', 748, 142));
-      felt.appendChild(renderTableMeldZone(0, 'bottom', 748, 146));
-      felt.appendChild(renderTableMeldZone(3, 'left', 274, 214));
-      felt.appendChild(renderTableMeldZone(1, 'right', 274, 214));
-    }
+    felt.appendChild(renderTableMeldZone(2, 'top', 748, 142));
+    felt.appendChild(renderTableMeldZone(0, 'bottom', 748, 146));
+    felt.appendChild(renderTableMeldZone(3, 'left', 274, 214));
+    felt.appendChild(renderTableMeldZone(1, 'right', 274, 214));
 
-    // Merkez: Deste + Gösterge + (101'de güncel açma limiti | Düz Okey'de "Bitir" alanı)
+    // Merkez: Deste + Gösterge + güncel açma limiti
     const center = document.createElement('div');
     center.className = 'table-center';
 
@@ -1526,31 +1402,14 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
 
     centerTiles.appendChild(deckBtn);
     centerTiles.appendChild(indicatorEl);
-
-    if (!is101) {
-      // Düz Okey'de bitiş taşı ayrı "Bitir" alanına bırakılır (Karar #5)
-      const finishZone = document.createElement('div');
-      finishZone.className = 'finish-drop-zone';
-      finishZone.dataset.dropZone = 'finish';
-      finishZone.innerHTML = `<span>Bitir</span>`;
-      finishZone.addEventListener('click', () => {
-        if (selectedTileIds.length === 1) {
-          dispatchHumanDuzFinish(selectedTileIds[0]!);
-        }
-      });
-      centerTiles.appendChild(finishZone);
-    }
-
     center.appendChild(centerTiles);
 
-    if (is101 && match!.mode === 'okey-101') {
-      const reqPts = getRequiredMeldOpenPoints(match!.state.hand, match!.state.config);
-      const reqPairs = getRequiredPairOpenCount(match!.state.hand, match!.state.config);
-      const limitEl = document.createElement('div');
-      limitEl.className = 'table-center__limit';
-      limitEl.textContent = `Açma ${reqPts} · Çift ${reqPairs}`;
-      center.appendChild(limitEl);
-    }
+    const reqPts = getRequiredMeldOpenPoints(match!.hand, match!.config);
+    const reqPairs = getRequiredPairOpenCount(match!.hand, match!.config);
+    const limitEl = document.createElement('div');
+    limitEl.className = 'table-center__limit';
+    limitEl.textContent = `Açma ${reqPts} · Çift ${reqPairs}`;
+    center.appendChild(limitEl);
 
     if (!isStandardRuleConfig(config)) {
       const unranked = document.createElement('div');
@@ -1561,7 +1420,7 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
 
     felt.appendChild(center);
 
-    // Sol alt: "Diz" + (yalnızca geri alınacak bir şey varken) "Geri al" + (Düz Okey gösterge göster)
+    // Sol alt: "Diz"
     const leftControls = document.createElement('div');
     leftControls.className = 'table-controls-left';
 
@@ -1578,49 +1437,10 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
       render();
     });
     leftControls.appendChild(dizBtn);
-
-    // Düz Okey: ilk hamleden önce gösterge eşimiz varsa "Gösterge göster"
-    if (
-      match!.mode === 'duz-okey' &&
-      match!.state.config.duzOkey.indicatorShowEnabled &&
-      match!.state.hand.currentSeat === 0 &&
-      (match!.state.hand.phase === 'waiting_draw' ||
-        match!.state.hand.phase === 'waiting_discard') &&
-      !match!.state.hand.hasActedInHand[0] &&
-      match!.state.hand.indicatorShownBySeat === null &&
-      match!.state.hand.hands[0].some((t) =>
-        isIndicatorMatch(t, match!.state.hand.indicator),
-      )
-    ) {
-      const showIndBtn = document.createElement('button');
-      showIndBtn.type = 'button';
-      showIndBtn.className = 'btn btn--primary';
-      showIndBtn.textContent = 'Gösterge göster';
-      showIndBtn.addEventListener('click', () => {
-        if (!match || match.mode !== 'duz-okey') return;
-        const res = applyDuzOkeyAction(match.state, {
-          type: 'show_indicator',
-          seat: 0,
-        });
-        if (!res.ok) {
-          showNotice(res.error);
-          return;
-        }
-        match.state = res.state;
-        showNotice('Gösterge gösterildi!');
-        render();
-      });
-      leftControls.appendChild(showIndBtn);
-    }
-
     felt.appendChild(leftControls);
 
-    // Sağ alt: 101'de sıra bendeyken taş çektikten sonra "Aç" hep görünür
-    if (
-      match!.mode === 'okey-101' &&
-      match!.state.hand.currentSeat === 0 &&
-      match!.state.hand.phase === 'playing'
-    ) {
+    // Sağ alt: sıra bendeyken taş çektikten sonra "Aç" hep görünür
+    if (h.currentSeat === 0 && h.phase === 'playing') {
       const rightControls = document.createElement('div');
       rightControls.className = 'table-controls-right';
 
@@ -1629,8 +1449,8 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
       openBtn.className = 'btn btn--primary';
       openBtn.textContent = 'Aç';
       openBtn.addEventListener('click', () => {
-        if (!match || match.mode !== 'okey-101') return;
-        const myStatus = match.state.hand.openStatus[0];
+        if (!match) return;
+        const myStatus = match.hand.openStatus[0];
         openModalMode = myStatus === 'pairs' ? 'pairs' : 'melds';
         uncheckedOpenIds = new Set<string>();
         activeModal = 'open';
@@ -1652,7 +1472,7 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
 
   // --- BENİM ISTAKAM (2x15, 80px taşlar + kenarda adım, zar, sıra oku) ---
   const renderRack = (): HTMLElement => {
-    const h = match!.state.hand;
+    const h = match!.hand;
     const isMyTurn =
       h.phase !== 'hand_over' &&
       h.phase !== 'match_over' &&
@@ -1758,8 +1578,8 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
 
   // --- "AÇ" PENCERESİ (PER AÇ / ÇİFT AÇ, TOPLAM PUAN YOK, BOŞLUKSUZ ALGILAMA) ---
   const renderOpenModal = (): HTMLElement | null => {
-    if (!match || match.mode !== 'okey-101') return null;
-    const state101 = match.state;
+    if (!match) return null;
+    const state101 = match;
     const h = state101.hand;
     const myStatus = h.openStatus[0];
     const tileMap = getHumanTileMap();
@@ -1935,14 +1755,14 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
           : 'Çift Aç';
     confirmBtn.disabled = !hasSelection;
     confirmBtn.addEventListener('click', () => {
-      if (!match || match.mode !== 'okey-101') return;
+      if (!match) return;
 
       const preMoveRack = cloneRackSlots(rackSlots);
       captureTurnStartRackIfUnset();
 
       if (openModalMode === 'melds') {
         if (myStatus === 'none') {
-          const res = applyOkey101Action(match.state, {
+          const res = applyOkey101Action(match, {
             type: 'open_melds',
             seat: 0,
             melds: selectedMelds.map((m) => m.tileIds),
@@ -1971,9 +1791,9 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
             render();
             return;
           }
-          match.state = res.state;
+          match = res.state;
         } else {
-          let cur = match.state;
+          let cur = match;
           for (const m of selectedMelds) {
             const res = applyOkey101Action(cur, {
               type: 'add_meld',
@@ -1992,11 +1812,11 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
             }
             cur = res.state;
           }
-          match.state = cur;
+          match = cur;
         }
       } else {
         if (myStatus === 'none') {
-          const res = applyOkey101Action(match.state, {
+          const res = applyOkey101Action(match, {
             type: 'open_pairs',
             seat: 0,
             pairs: selectedPairs.map((p) => p.tileIds),
@@ -2022,9 +1842,9 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
             render();
             return;
           }
-          match.state = res.state;
+          match = res.state;
         } else {
-          const res = applyOkey101Action(match.state, {
+          const res = applyOkey101Action(match, {
             type: 'add_pairs',
             seat: 0,
             pairs: selectedPairs.map((p) => p.tileIds),
@@ -2038,7 +1858,7 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
             );
             return;
           }
-          match.state = res.state;
+          match = res.state;
         }
       }
 
@@ -2057,7 +1877,7 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
   // --- EL SONU / MAÇ SONU SATIR SATIR AÇIKLAMA EKRANI ---
   const renderHandOrMatchOverModal = (): HTMLElement | null => {
     if (!match) return null;
-    const h = match.state.hand;
+    const h = match.hand;
     if (h.phase !== 'hand_over' && h.phase !== 'match_over') return null;
 
     const isMatchOver = h.phase === 'match_over';
@@ -2067,130 +1887,79 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
     const card = document.createElement('div');
     card.className = 'modal-card modal-card--breakdown';
 
-    if (match.mode === 'okey-101') {
-      const s = match.state;
-      const bd = buildOkey101HandBreakdown({
-        hands: s.hand.hands,
-        openStatus: s.hand.openStatus,
-        okeySpec: s.hand.okeySpec,
-        config: s.config,
-        finishKind: s.hand.finishKind ?? 'deck_empty',
-        winnerSeat: s.hand.winnerSeat,
-        penalties: s.hand.penalties,
+    const s = match;
+    const bd = buildOkey101HandBreakdown({
+      hands: s.hand.hands,
+      openStatus: s.hand.openStatus,
+      okeySpec: s.hand.okeySpec,
+      config: s.config,
+      finishKind: s.hand.finishKind ?? 'deck_empty',
+      winnerSeat: s.hand.winnerSeat,
+      penalties: s.hand.penalties,
+    });
+
+    const winnerName =
+      s.hand.winnerSeat !== null ? getSeatName(s.hand.winnerSeat) : null;
+    const head = document.createElement('div');
+    head.className = 'modal-card__head';
+    head.innerHTML = `
+      <div>
+        <h2 class="modal-card__title">
+          ${isMatchOver ? 'Maç Bitti' : `${s.hand.handNumber}. El Sonu`} — ${bd.finishLabel}
+        </h2>
+        <div class="breakdown-sub">
+          ${winnerName ? `Eli bitiren: <strong>${winnerName}</strong>` : 'Deste bittiği için el kapandı'}
+          ${bd.finishMultiplier > 1 ? ` · Bitiş çarpanı: <strong>×${bd.finishMultiplier}</strong>` : ''}
+        </div>
+      </div>
+    `;
+    card.appendChild(head);
+
+    const grid = document.createElement('div');
+    grid.className = 'breakdown-grid';
+
+    for (const seat of SEATS) {
+      const sb = bd.bySeat[seat];
+      const isMatchWinner = isMatchOver && s.winnerSeats.includes(seat);
+      const box = document.createElement('div');
+      box.className = `breakdown-seat${isMatchWinner ? ' breakdown-seat--winner' : ''}`;
+      box.innerHTML = `
+        <div class="breakdown-seat__head">
+          <strong>${isMatchWinner ? '★ ' : ''}${getSeatName(seat)}</strong>
+          <span>Toplam: <strong>${s.scores[seat]}</strong></span>
+        </div>
+        <ul class="breakdown-lines">
+          ${sb.lines
+            .map(
+              (ln) =>
+                `<li><span>${ln.label}</span><strong>${ln.amount}</strong></li>`,
+            )
+            .join('')}
+        </ul>
+        <div class="breakdown-seat__total">
+          <span>Bu el</span>
+          <strong>${sb.totalHandScore > 0 ? `+${sb.totalHandScore}` : sb.totalHandScore}</strong>
+        </div>
+      `;
+      grid.appendChild(box);
+    }
+    card.appendChild(grid);
+
+    if (s.config.okey101.paired) {
+      const teamBar = document.createElement('div');
+      teamBar.className = 'breakdown-teams';
+      TEAM_SEAT_PAIRS.forEach(([a, b], idx) => {
+        const total = s.scores[a] + s.scores[b];
+        const isWin = isMatchOver && s.winnerSeats.includes(a);
+        const item = document.createElement('div');
+        item.className = `breakdown-team${isWin ? ' breakdown-team--winner' : ''}`;
+        item.innerHTML = `
+          <span>${isWin ? '★ ' : ''}Takım ${idx + 1}: ${getSeatName(a)} + ${getSeatName(b)}</span>
+          <strong>${total}</strong>
+        `;
+        teamBar.appendChild(item);
       });
-
-      const winnerName =
-        s.hand.winnerSeat !== null ? getSeatName(s.hand.winnerSeat) : null;
-      const head = document.createElement('div');
-      head.className = 'modal-card__head';
-      head.innerHTML = `
-        <div>
-          <h2 class="modal-card__title">
-            ${isMatchOver ? 'Maç Bitti' : `${s.hand.handNumber}. El Sonu`} — ${bd.finishLabel}
-          </h2>
-          <div class="breakdown-sub">
-            ${winnerName ? `Eli bitiren: <strong>${winnerName}</strong>` : 'Deste bittiği için el kapandı'}
-            ${bd.finishMultiplier > 1 ? ` · Bitiş çarpanı: <strong>×${bd.finishMultiplier}</strong>` : ''}
-          </div>
-        </div>
-      `;
-      card.appendChild(head);
-
-      const grid = document.createElement('div');
-      grid.className = 'breakdown-grid';
-
-      for (const seat of SEATS) {
-        const sb = bd.bySeat[seat];
-        const isMatchWinner = isMatchOver && s.winnerSeats.includes(seat);
-        const box = document.createElement('div');
-        box.className = `breakdown-seat${isMatchWinner ? ' breakdown-seat--winner' : ''}`;
-        box.innerHTML = `
-          <div class="breakdown-seat__head">
-            <strong>${isMatchWinner ? '★ ' : ''}${getSeatName(seat)}</strong>
-            <span>Toplam: <strong>${s.scores[seat]}</strong></span>
-          </div>
-          <ul class="breakdown-lines">
-            ${sb.lines
-              .map(
-                (ln) =>
-                  `<li><span>${ln.label}</span><strong>${ln.amount}</strong></li>`,
-              )
-              .join('')}
-          </ul>
-          <div class="breakdown-seat__total">
-            <span>Bu el</span>
-            <strong>${sb.totalHandScore > 0 ? `+${sb.totalHandScore}` : sb.totalHandScore}</strong>
-          </div>
-        `;
-        grid.appendChild(box);
-      }
-      card.appendChild(grid);
-
-      if (s.config.okey101.paired) {
-        const teamBar = document.createElement('div');
-        teamBar.className = 'breakdown-teams';
-        TEAM_SEAT_PAIRS.forEach(([a, b], idx) => {
-          const total = s.scores[a] + s.scores[b];
-          const isWin = isMatchOver && s.winnerSeats.includes(a);
-          const item = document.createElement('div');
-          item.className = `breakdown-team${isWin ? ' breakdown-team--winner' : ''}`;
-          item.innerHTML = `
-            <span>${isWin ? '★ ' : ''}Takım ${idx + 1}: ${getSeatName(a)} + ${getSeatName(b)}</span>
-            <strong>${total}</strong>
-          `;
-          teamBar.appendChild(item);
-        });
-        card.appendChild(teamBar);
-      }
-    } else {
-      const s = match.state;
-      const bd = buildDuzOkeyHandBreakdown(s);
-      const winnerName =
-        s.hand.winnerSeat !== null ? getSeatName(s.hand.winnerSeat) : null;
-
-      const head = document.createElement('div');
-      head.className = 'modal-card__head';
-      head.innerHTML = `
-        <div>
-          <h2 class="modal-card__title">
-            ${isMatchOver ? 'Maç Bitti' : `${s.hand.handNumber}. El Sonu`} — ${bd.finishLabel}
-          </h2>
-          <div class="breakdown-sub">
-            ${winnerName ? `Eli bitiren: <strong>${winnerName}</strong>` : 'Deste bitti, puan değişmedi'}
-          </div>
-        </div>
-      `;
-      card.appendChild(head);
-
-      const grid = document.createElement('div');
-      grid.className = 'breakdown-grid';
-
-      for (const seat of SEATS) {
-        const sb = bd.bySeat[seat];
-        const isMatchWinner = isMatchOver && s.winnerSeats.includes(seat);
-        const box = document.createElement('div');
-        box.className = `breakdown-seat${isMatchWinner ? ' breakdown-seat--winner' : ''}`;
-        box.innerHTML = `
-          <div class="breakdown-seat__head">
-            <strong>${isMatchWinner ? '★ ' : ''}${getSeatName(seat)}</strong>
-            <span>Kalan Puan: <strong>${s.scores[seat]}</strong></span>
-          </div>
-          <ul class="breakdown-lines">
-            ${sb.lines
-              .map(
-                (ln) =>
-                  `<li><span>${ln.label}</span><strong>${ln.amount}</strong></li>`,
-              )
-              .join('')}
-          </ul>
-          <div class="breakdown-seat__total">
-            <span>El değişimi</span>
-            <strong>${sb.delta}</strong>
-          </div>
-        `;
-        grid.appendChild(box);
-      }
-      card.appendChild(grid);
+      card.appendChild(teamBar);
     }
 
     const actions = document.createElement('div');
@@ -2288,7 +2057,7 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
 
       const table = document.createElement('table');
       table.className = 'score-table';
-      const hands = match.state.completedHands;
+      const hands = match.completedHands;
       table.innerHTML = `
         <thead>
           <tr>
@@ -2313,7 +2082,7 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
           }
           <tr class="score-table__total-row">
             <td><strong>Toplam</strong></td>
-            ${SEATS.map((s) => `<td><strong>${match!.state.scores[s]}</strong></td>`).join('')}
+            ${SEATS.map((s) => `<td><strong>${match!.scores[s]}</strong></td>`).join('')}
           </tr>
         </tbody>
       `;
@@ -2429,7 +2198,7 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
    */
   const updateRackTurnIndicatorInPlace = (): void => {
     if (!match) return;
-    const h = match.state.hand;
+    const h = match.hand;
     const isMyTurn =
       h.phase !== 'hand_over' &&
       h.phase !== 'match_over' &&
@@ -2475,11 +2244,6 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
         renderLobbyView({
           config,
           prefs,
-          onModeSelect: (mode: GameMode) => {
-            config = { ...config, mode };
-            saveLastRuleConfig(config);
-            render();
-          },
           onPlayerNameChange: (name: string) => {
             prefs = { ...prefs, playerName: name };
             saveUiPreferences(prefs);
@@ -2520,10 +2284,6 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
   };
 
   const urlParams = new URLSearchParams(window.location.search);
-  const urlMode = urlParams.get('mode');
-  if (urlMode === 'okey-101' || urlMode === 'duz-okey') {
-    config = { ...config, mode: urlMode };
-  }
   if (urlParams.get('start') === '1') {
     startNewMatch();
   } else {

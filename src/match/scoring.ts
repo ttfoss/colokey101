@@ -1,4 +1,4 @@
-import { GameMode, RuleConfig, isStandardRuleConfig } from '../config/ruleConfig';
+import { RuleConfig, isStandardRuleConfig } from '../config/ruleConfig';
 import {
   HandRecord,
   MatchParticipantInput,
@@ -21,13 +21,11 @@ export function normalizeTeamKey(playerIdA: string, playerIdB: string): TeamKey 
 }
 
 /**
- * Karar #26: Bireysel net puan, artı her zaman iyi:
- * - 101 eşsiz: diğer üç oyuncunun puan ortalaması - kendi puanı
- * - 101 eşli: iki rakibin puan ortalaması - kendi puanı
- * - Düz Okey: kendi puanı - diğer üç oyuncunun puan ortalaması
+ * Karar #26: Bireysel net puan (101 Okey, artı her zaman iyi):
+ * - Eşsiz: diğer üç oyuncunun puan ortalaması - kendi puanı
+ * - Eşli: iki rakibin puan ortalaması - kendi puanı
  */
 export function calculateIndividualNetScores(
-  mode: GameMode,
   paired: boolean,
   totalScores: readonly [number, number, number, number],
 ): [number, number, number, number] {
@@ -35,11 +33,7 @@ export function calculateIndividualNetScores(
 
   for (const seat of SEATS) {
     const own = totalScores[seat];
-    if (mode === 'duz-okey') {
-      const othersSum =
-        totalScores[0] + totalScores[1] + totalScores[2] + totalScores[3] - own;
-      result[seat] = own - othersSum / 3;
-    } else if (paired) {
+    if (paired) {
       const oppSeats: readonly [SeatIndex, SeatIndex] =
         seat === 0 || seat === 2 ? [1, 3] : [0, 2];
       const oppAvg = (totalScores[oppSeats[0]] + totalScores[oppSeats[1]]) / 2;
@@ -70,13 +64,12 @@ export interface BuildMatchRecordParams {
 
 export function buildMatchRecord(params: BuildMatchRecordParams): MatchRecord {
   const { matchId, playedAt, config, participants, totalScores, hands } = params;
-  const mode = config.mode;
-  const paired = mode === 'okey-101' && config.okey101.paired;
+  const paired = config.okey101.paired;
   const isStandardConfig = isStandardRuleConfig(config);
   const isBotMatch = participants.some((p) => p.startedAsBot);
   const isRanked = isStandardConfig && !isBotMatch;
 
-  const netScores = calculateIndividualNetScores(mode, paired, totalScores);
+  const netScores = calculateIndividualNetScores(paired, totalScores);
 
   const penaltiesBySeat: [number, number, number, number] = [0, 0, 0, 0];
   for (const hand of hands) {
@@ -85,7 +78,7 @@ export function buildMatchRecord(params: BuildMatchRecordParams): MatchRecord {
     }
   }
 
-  let winnerSeats = new Set<SeatIndex>();
+  const winnerSeats = new Set<SeatIndex>();
   let teams: readonly [MatchTeamRecord, MatchTeamRecord] | undefined;
 
   if (paired) {
@@ -123,11 +116,6 @@ export function buildMatchRecord(params: BuildMatchRecordParams): MatchRecord {
       };
     });
     teams = [builtTeams[0]!, builtTeams[1]!];
-  } else if (mode === 'duz-okey') {
-    const maxScore = Math.max(...totalScores);
-    for (const seat of SEATS) {
-      if (totalScores[seat] === maxScore) winnerSeats.add(seat);
-    }
   } else {
     const minScore = Math.min(...totalScores);
     for (const seat of SEATS) {
@@ -159,7 +147,7 @@ export function buildMatchRecord(params: BuildMatchRecordParams): MatchRecord {
   return {
     matchId,
     playedAt,
-    mode,
+    mode: '101',
     paired,
     config,
     isStandardConfig,

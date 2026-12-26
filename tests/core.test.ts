@@ -6,8 +6,6 @@ import {
   Tile,
   TileColor,
   TileNumber,
-  canPartitionIntoMelds,
-  canPartitionIntoPairs,
   createFullTileSet,
   getOkeySpecFromIndicator,
   isFakeJoker,
@@ -87,20 +85,20 @@ describe('Ortak Taş Mantığı (core)', () => {
   describe('Seri (Run) ve Grup (Set) doğrulama', () => {
     const okeySpec: OkeySpec = { color: 'yellow', number: 5 };
 
-    it('12-13-1 düz okeyde (allowWrap12131: true) geçerli, 101de (false) geçersizdir', () => {
+    it('12-13-1 allowWrap12131 açıkken geçerli, kapalıyken geçersizdir', () => {
       const tiles: Tile[] = [
         numTile('red', 12),
         numTile('red', 13),
         numTile('red', 1),
       ];
-      const duzRes = validateRun(tiles, okeySpec, { allowWrap12131: true });
-      expect(duzRes.valid).toBe(true);
+      const wrapOnRes = validateRun(tiles, okeySpec, { allowWrap12131: true });
+      expect(wrapOnRes.valid).toBe(true);
 
-      const okey101Res = validateRun(tiles, okeySpec, { allowWrap12131: false });
-      expect(okey101Res.valid).toBe(false);
+      const wrapOffRes = validateRun(tiles, okeySpec, { allowWrap12131: false });
+      expect(wrapOffRes.valid).toBe(false);
     });
 
-    it('13-1-2 her iki modda da geçersizdir', () => {
+    it('13-1-2 her durumda geçersizdir', () => {
       const tiles: Tile[] = [
         numTile('black', 13),
         numTile('black', 1),
@@ -180,7 +178,7 @@ describe('Ortak Taş Mantığı (core)', () => {
     });
   });
 
-  describe('Çift (Pair) ve El Bölümleme', () => {
+  describe('Çift (Pair) Doğrulama', () => {
     const okeySpec: OkeySpec = { color: 'blue', number: 10 };
 
     it('aynı renk+sayı, taş+okey, okey+okey ve sahte okey çiftlerini doğrular', () => {
@@ -199,65 +197,6 @@ describe('Ortak Taş Mantığı (core)', () => {
       expect(validatePair(okey1, okey2, okeySpec)).toBe(true);
       expect(validatePair(fake1, fake2, okeySpec)).toBe(true);
       expect(validatePair(fake1, okey1, okeySpec)).toBe(true);
-    });
-
-    it('14 taşlık okeyli, sahte okeyli ve 12-13-1 içeren eli geçerli perlere böler', () => {
-      const tiles: Tile[] = [
-        // Seri 1: Kırmızı 12-13-1 (3)
-        numTile('red', 12),
-        numTile('red', 13),
-        numTile('red', 1),
-        // Seri 2: Mavi 9 - Sahte Okey (Mavi 10) - Mavi 11 - Mavi 12 (4)
-        numTile('blue', 9),
-        fakeJoker(0),
-        numTile('blue', 11),
-        numTile('blue', 12),
-        // Grup 1: Siyah 4 - Kırmızı 4 - Sarı 4 - Okey (4)
-        numTile('black', 4),
-        numTile('red', 4),
-        numTile('yellow', 4),
-        numTile('blue', 10, 0),
-        // Seri 3: Siyah 6 - Siyah 7 - Okey (3)
-        numTile('black', 6),
-        numTile('black', 7),
-        numTile('blue', 10, 1),
-      ];
-
-      expect(tiles).toHaveLength(14);
-      const part = canPartitionIntoMelds(tiles, okeySpec, {
-        allowWrap12131: true,
-      });
-      expect(part).not.toBeNull();
-      expect(part!.flat()).toHaveLength(14);
-
-      // allowWrap12131 false ise bu el bölünemez
-      const partNoWrap = canPartitionIntoMelds(tiles, okeySpec, {
-        allowWrap12131: false,
-      });
-      expect(partNoWrap).toBeNull();
-    });
-
-    it('7 çifti (okey + tek taş ve okey + okey dahil) doğru böler', () => {
-      const tiles: Tile[] = [
-        numTile('red', 1, 0),
-        numTile('red', 1, 1),
-        numTile('red', 2, 0),
-        numTile('red', 2, 1),
-        numTile('black', 3, 0),
-        numTile('black', 3, 1),
-        numTile('yellow', 4, 0),
-        numTile('yellow', 4, 1),
-        fakeJoker(0),
-        fakeJoker(1),
-        numTile('blue', 6, 0), // tekil -> okey1 ile eşleşir
-        numTile('blue', 10, 0),
-        numTile('black', 9, 0), // tekil -> okey2 ile eşleşir
-        numTile('blue', 10, 1),
-      ];
-
-      const pairs = canPartitionIntoPairs(tiles, okeySpec);
-      expect(pairs).not.toBeNull();
-      expect(pairs).toHaveLength(7);
     });
   });
 });

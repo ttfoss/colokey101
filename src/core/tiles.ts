@@ -65,15 +65,6 @@ export function isRealOkey(tile: Tile, okeySpec: OkeySpec): boolean {
   );
 }
 
-export function isIndicatorMatch(tile: Tile, indicator: NumberTile): boolean {
-  return (
-    tile.kind === 'number' &&
-    tile.color === indicator.color &&
-    tile.number === indicator.number &&
-    tile.id !== indicator.id
-  );
-}
-
 export function resolveTile(tile: Tile, okeySpec: OkeySpec): ResolvedTile {
   if (tile.kind === 'fake_joker') {
     return {

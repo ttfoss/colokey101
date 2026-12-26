@@ -1,5 +1,4 @@
 import {
-  GameMode,
   RuleConfig,
   isStandardRuleConfig,
 } from '../config/ruleConfig';
@@ -8,7 +7,6 @@ import { UiPreferences } from './settingsStore';
 export interface RenderLobbyParams {
   readonly config: RuleConfig;
   readonly prefs: UiPreferences;
-  readonly onModeSelect: (mode: GameMode) => void;
   readonly onPlayerNameChange: (name: string) => void;
   readonly onTogglePaired: (paired: boolean) => void;
   readonly onOpenSettings: () => void;
@@ -19,7 +17,6 @@ export function renderLobbyView(params: RenderLobbyParams): HTMLDivElement {
   const {
     config,
     prefs,
-    onModeSelect,
     onPlayerNameChange,
     onTogglePaired,
     onOpenSettings,
@@ -30,8 +27,7 @@ export function renderLobbyView(params: RenderLobbyParams): HTMLDivElement {
   wrap.className = 'lobby-screen';
 
   const isStd = isStandardRuleConfig(config);
-  const is101 = config.mode === 'okey-101';
-  const isPaired = is101 && config.okey101.paired;
+  const isPaired = config.okey101.paired;
 
   const panel = document.createElement('div');
   panel.className = 'lobby-card';
@@ -41,34 +37,14 @@ export function renderLobbyView(params: RenderLobbyParams): HTMLDivElement {
   head.className = 'lobby-head';
   head.innerHTML = `
     <div>
-      <h1 class="lobby-title">101 Okey &amp; Düz Okey</h1>
-      <div class="lobby-sub">Tek cihazda 1 insan + 3 bot</div>
+      <h1 class="lobby-title">101 Okey</h1>
+      <div class="lobby-sub">Tek cihazda 1 insan + 3 bot · 21/22 taş · ${config.okey101.totalHands} el</div>
     </div>
     <span class="rule-badge ${isStd ? 'rule-badge--std' : 'rule-badge--unranked'}">
       ${isStd ? 'Standart' : '▲ Sıralama dışı'}
     </span>
   `;
   panel.appendChild(head);
-
-  // Mod seçimi
-  const modeRow = document.createElement('div');
-  modeRow.className = 'lobby-mode-row';
-
-  const btn101 = document.createElement('button');
-  btn101.type = 'button';
-  btn101.className = `lobby-mode-btn${is101 ? ' lobby-mode-btn--active' : ''}`;
-  btn101.innerHTML = `<strong>101 Okey</strong><span>21/22 taş · Katlamalı · ${config.okey101.totalHands} el</span>`;
-  btn101.addEventListener('click', () => onModeSelect('okey-101'));
-
-  const btnDuz = document.createElement('button');
-  btnDuz.type = 'button';
-  btnDuz.className = `lobby-mode-btn${!is101 ? ' lobby-mode-btn--active' : ''}`;
-  btnDuz.innerHTML = `<strong>Düz Okey</strong><span>14/15 taş · ${config.duzOkey.startingScore} puandan düşüş</span>`;
-  btnDuz.addEventListener('click', () => onModeSelect('duz-okey'));
-
-  modeRow.appendChild(btn101);
-  modeRow.appendChild(btnDuz);
-  panel.appendChild(modeRow);
 
   // İki sütun: Oyuncular + Masa Kuralları Özeti (Madde 24: lobide herkese görünür)
   const bodyGrid = document.createElement('div');
@@ -114,19 +90,17 @@ export function renderLobbyView(params: RenderLobbyParams): HTMLDivElement {
   }
   seatsBox.appendChild(seatsList);
 
-  if (is101) {
-    const pairToggle = document.createElement('label');
-    pairToggle.className = 'settings-field settings-field--toggle';
-    const cb = document.createElement('input');
-    cb.type = 'checkbox';
-    cb.checked = isPaired;
-    cb.addEventListener('change', () => onTogglePaired(cb.checked));
-    const sp = document.createElement('span');
-    sp.textContent = 'Eşli 101 (Sen + Bot 2 vs Bot 1 + Bot 3)';
-    pairToggle.appendChild(cb);
-    pairToggle.appendChild(sp);
-    seatsBox.appendChild(pairToggle);
-  }
+  const pairToggle = document.createElement('label');
+  pairToggle.className = 'settings-field settings-field--toggle';
+  const cb = document.createElement('input');
+  cb.type = 'checkbox';
+  cb.checked = isPaired;
+  cb.addEventListener('change', () => onTogglePaired(cb.checked));
+  const sp = document.createElement('span');
+  sp.textContent = 'Eşli 101 (Sen + Bot 2 vs Bot 1 + Bot 3)';
+  pairToggle.appendChild(cb);
+  pairToggle.appendChild(sp);
+  seatsBox.appendChild(pairToggle);
 
   // Sağ: Kurallar Özeti
   const summaryBox = document.createElement('div');
@@ -137,21 +111,13 @@ export function renderLobbyView(params: RenderLobbyParams): HTMLDivElement {
   summaryList.className = 'lobby-summary-list';
   const fmtPen = (v: number) =>
     !config.okey101.penaltiesEnabled || v <= 0 ? 'Kapalı' : `+${v}`;
-  const items: string[] = is101
-    ? [
-        `El sayısı: ${config.okey101.totalHands} el (${isPaired ? 'Eşli' : 'Eşsiz'})`,
-        `Açış barajı: ${config.okey101.minOpenPoints} puan / ${config.okey101.minOpenPairs} çift · Katlamalı: ${config.okey101.katlamali ? 'Açık' : 'Kapalı'}`,
-        `12-13-1 serisi: ${config.okey101.allowWrap12131 ? 'Açık' : 'Kapalı'} · Çift işleme: ${config.okey101.pairLayoffEnabled ? 'Açık' : 'Kapalı'}`,
-        `Cezalar: İşlek ${fmtPen(config.okey101.discardIslekPenalty)}, Okey atma ${fmtPen(config.okey101.discardOkeyPenalty)}, Okey çaldırma ${fmtPen(config.okey101.okeyStolenPenalty)}`,
-        `Taş işareti: ${prefs.labelMode === 'letters' ? 'Harf (A/B/C/D)' : 'Sembol (▲/●/■/★)'}`,
-      ]
-    : [
-        `Başlangıç puanı: ${config.duzOkey.startingScore}`,
-        `Bitiş düşüşü: Normal -${config.duzOkey.normalWinPenalty}, Okey -${config.duzOkey.okeyWinPenalty}, Çift -${config.duzOkey.pairsWinPenalty}, İkisi -${config.duzOkey.okeyAndPairsWinPenalty}`,
-        `Gösterge gösterme: ${config.duzOkey.indicatorShowEnabled ? `Açık (-${config.duzOkey.indicatorShowPenalty})` : 'Kapalı'}`,
-        `12-13-1 serisi: ${config.duzOkey.allowWrap12131 ? 'Açık' : 'Kapalı'}`,
-        `Taş işareti: ${prefs.labelMode === 'letters' ? 'Harf (A/B/C/D)' : 'Sembol (▲/●/■/★)'}`,
-      ];
+  const items: string[] = [
+    `El sayısı: ${config.okey101.totalHands} el (${isPaired ? 'Eşli' : 'Eşsiz'})`,
+    `Açış barajı: ${config.okey101.minOpenPoints} puan / ${config.okey101.minOpenPairs} çift · Katlamalı: ${config.okey101.katlamali ? 'Açık' : 'Kapalı'}`,
+    `12-13-1 serisi: ${config.okey101.allowWrap12131 ? 'Açık' : 'Kapalı'} · Çift işleme: ${config.okey101.pairLayoffEnabled ? 'Açık' : 'Kapalı'}`,
+    `Cezalar: İşlek ${fmtPen(config.okey101.discardIslekPenalty)}, Okey atma ${fmtPen(config.okey101.discardOkeyPenalty)}, Okey çaldırma ${fmtPen(config.okey101.okeyStolenPenalty)}`,
+    `Taş işareti: ${prefs.labelMode === 'letters' ? 'Harf (A/B/C/D)' : 'Sembol (▲/●/■/★)'}`,
+  ];
   summaryList.innerHTML = items.map((t) => `<li>${t}</li>`).join('');
   summaryBox.appendChild(summaryList);
 

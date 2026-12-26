@@ -1,5 +1,4 @@
 import {
-  DuzOkeyRuleConfig,
   Okey101RuleConfig,
   PENALTY_MAX,
   PENALTY_STEP,
@@ -122,11 +121,7 @@ export function renderSettingsModal(
   const rulesBox = document.createElement('div');
   rulesBox.className = 'settings-section';
 
-  const modeTitle =
-    config.mode === 'okey-101'
-      ? '101 Okey Kuralları ve Puanları'
-      : 'Düz Okey Kuralları ve Puanları';
-  rulesBox.innerHTML = `<div class="settings-section__title">${modeTitle}</div>`;
+  rulesBox.innerHTML = `<div class="settings-section__title">101 Okey Kuralları ve Puanları</div>`;
 
   const grid = document.createElement('div');
   grid.className = 'settings-grid';
@@ -179,150 +174,112 @@ export function renderSettingsModal(
     grid.appendChild(field);
   };
 
-  if (config.mode === 'okey-101') {
-    const update101 = (patch: Partial<Okey101RuleConfig>) => {
-      onConfigChange({
-        ...config,
-        okey101: { ...config.okey101, ...patch },
-      });
-    };
-    const c = config.okey101;
-    addNumberField('Toplam el sayısı', c.totalHands, 1, 21, (v) =>
-      update101({ totalHands: v }),
-    );
-    addNumberField('İlk seri açış barajı', c.minOpenPoints, 1, 250, (v) =>
-      update101({ minOpenPoints: v }),
-    );
-    addNumberField('İlk çift açış barajı', c.minOpenPairs, 1, 10, (v) =>
-      update101({ minOpenPairs: v }),
-    );
-    addNumberField('Bitiş ödülü', c.winScore, -1000, 0, (v) =>
-      update101({ winScore: v }),
-    );
-    addNumberField('Açmama puanı', c.unopenedScore, 0, 1000, (v) =>
-      update101({ unopenedScore: v }),
-    );
-    addNumberField('Elde kalan okey puanı', c.remainingOkeyScore, 0, 500, (v) =>
-      update101({ remainingOkeyScore: v }),
-    );
-    addNumberField('Çift açan çarpanı', c.pairOpenMultiplier, 1, 8, (v) =>
-      update101({ pairOpenMultiplier: v }),
-    );
-    addNumberField('Çiftle bitiş çarpanı', c.pairWinMultiplier, 1, 8, (v) =>
-      update101({ pairWinMultiplier: v }),
-    );
-    addNumberField('Okeyle bitiş çarpanı', c.okeyWinMultiplier, 1, 8, (v) =>
-      update101({ okeyWinMultiplier: v }),
-    );
-    addNumberField('Elden bitiş çarpanı', c.eldenWinMultiplier, 1, 8, (v) =>
-      update101({ eldenWinMultiplier: v }),
-    );
-    addToggleField('Eşli oyun (0-2 vs 1-3)', c.paired, (v) =>
-      update101({ paired: v }),
-    );
-    addToggleField('Katlamalı baraj', c.katlamali, (v) =>
-      update101({ katlamali: v }),
-    );
-    addToggleField('12-13-1 serisi açık', c.allowWrap12131, (v) =>
-      update101({ allowWrap12131: v }),
-    );
-    addToggleField('Çift işleme açık', c.pairLayoffEnabled, (v) =>
-      update101({ pairLayoffEnabled: v }),
-    );
+  const update101 = (patch: Partial<Okey101RuleConfig>) => {
+    onConfigChange({
+      ...config,
+      okey101: { ...config.okey101, ...patch },
+    });
+  };
+  const c = config.okey101;
+  addNumberField('Toplam el sayısı', c.totalHands, 1, 21, (v) =>
+    update101({ totalHands: v }),
+  );
+  addNumberField('İlk seri açış barajı', c.minOpenPoints, 1, 250, (v) =>
+    update101({ minOpenPoints: v }),
+  );
+  addNumberField('İlk çift açış barajı', c.minOpenPairs, 1, 10, (v) =>
+    update101({ minOpenPairs: v }),
+  );
+  addNumberField('Bitiş ödülü', c.winScore, -1000, 0, (v) =>
+    update101({ winScore: v }),
+  );
+  addNumberField('Açmama puanı', c.unopenedScore, 0, 1000, (v) =>
+    update101({ unopenedScore: v }),
+  );
+  addNumberField('Elde kalan okey puanı', c.remainingOkeyScore, 0, 500, (v) =>
+    update101({ remainingOkeyScore: v }),
+  );
+  addNumberField('Çift açan çarpanı', c.pairOpenMultiplier, 1, 8, (v) =>
+    update101({ pairOpenMultiplier: v }),
+  );
+  addNumberField('Çiftle bitiş çarpanı', c.pairWinMultiplier, 1, 8, (v) =>
+    update101({ pairWinMultiplier: v }),
+  );
+  addNumberField('Okeyle bitiş çarpanı', c.okeyWinMultiplier, 1, 8, (v) =>
+    update101({ okeyWinMultiplier: v }),
+  );
+  addNumberField('Elden bitiş çarpanı', c.eldenWinMultiplier, 1, 8, (v) =>
+    update101({ eldenWinMultiplier: v }),
+  );
+  addToggleField('Eşli oyun (0-2 vs 1-3)', c.paired, (v) =>
+    update101({ paired: v }),
+  );
+  addToggleField('Katlamalı baraj', c.katlamali, (v) =>
+    update101({ katlamali: v }),
+  );
+  addToggleField('12-13-1 serisi açık', c.allowWrap12131, (v) =>
+    update101({ allowWrap12131: v }),
+  );
+  addToggleField('Çift işleme açık', c.pairLayoffEnabled, (v) =>
+    update101({ pairLayoffEnabled: v }),
+  );
 
-    // Madde 4: Ceza ayarları yalnızca "-" ve "+" düğmeleriyle 101'er artar/azalır (Kapalı, 101 .. 1010)
-    const addPenaltyStepper = (
-      labelText: string,
-      currentValue: number,
-      onStep: (next: number) => void,
-    ) => {
-      const effectiveVal = c.penaltiesEnabled ? currentValue : 0;
-      const box = document.createElement('div');
-      box.className = 'settings-field settings-field--stepper';
-      const lbl = document.createElement('span');
-      lbl.textContent = labelText;
+  // Madde 4: Ceza ayarları yalnızca "-" ve "+" düğmeleriyle 101'er artar/azalır (Kapalı, 101 .. 1010)
+  const addPenaltyStepper = (
+    labelText: string,
+    currentValue: number,
+    onStep: (next: number) => void,
+  ) => {
+    const effectiveVal = c.penaltiesEnabled ? currentValue : 0;
+    const box = document.createElement('div');
+    box.className = 'settings-field settings-field--stepper';
+    const lbl = document.createElement('span');
+    lbl.textContent = labelText;
 
-      const ctrl = document.createElement('div');
-      ctrl.className = 'penalty-stepper';
+    const ctrl = document.createElement('div');
+    ctrl.className = 'penalty-stepper';
 
-      const minusBtn = document.createElement('button');
-      minusBtn.type = 'button';
-      minusBtn.className = 'btn btn--sm penalty-stepper__btn';
-      minusBtn.textContent = '−';
-      minusBtn.disabled = locked || effectiveVal <= 0;
-      minusBtn.addEventListener('click', () => {
-        const nextVal = Math.max(0, effectiveVal - PENALTY_STEP);
-        onStep(nextVal);
-      });
+    const minusBtn = document.createElement('button');
+    minusBtn.type = 'button';
+    minusBtn.className = 'btn btn--sm penalty-stepper__btn';
+    minusBtn.textContent = '−';
+    minusBtn.disabled = locked || effectiveVal <= 0;
+    minusBtn.addEventListener('click', () => {
+      const nextVal = Math.max(0, effectiveVal - PENALTY_STEP);
+      onStep(nextVal);
+    });
 
-      const valEl = document.createElement('span');
-      valEl.className = 'penalty-stepper__val';
-      valEl.textContent = effectiveVal === 0 ? 'Kapalı' : String(effectiveVal);
+    const valEl = document.createElement('span');
+    valEl.className = 'penalty-stepper__val';
+    valEl.textContent = effectiveVal === 0 ? 'Kapalı' : String(effectiveVal);
 
-      const plusBtn = document.createElement('button');
-      plusBtn.type = 'button';
-      plusBtn.className = 'btn btn--sm penalty-stepper__btn';
-      plusBtn.textContent = '+';
-      plusBtn.disabled = locked || effectiveVal >= PENALTY_MAX;
-      plusBtn.addEventListener('click', () => {
-        const nextVal = Math.min(PENALTY_MAX, effectiveVal + PENALTY_STEP);
-        onStep(nextVal);
-      });
+    const plusBtn = document.createElement('button');
+    plusBtn.type = 'button';
+    plusBtn.className = 'btn btn--sm penalty-stepper__btn';
+    plusBtn.textContent = '+';
+    plusBtn.disabled = locked || effectiveVal >= PENALTY_MAX;
+    plusBtn.addEventListener('click', () => {
+      const nextVal = Math.min(PENALTY_MAX, effectiveVal + PENALTY_STEP);
+      onStep(nextVal);
+    });
 
-      ctrl.appendChild(minusBtn);
-      ctrl.appendChild(valEl);
-      ctrl.appendChild(plusBtn);
-      box.appendChild(lbl);
-      box.appendChild(ctrl);
-      grid.appendChild(box);
-    };
+    ctrl.appendChild(minusBtn);
+    ctrl.appendChild(valEl);
+    ctrl.appendChild(plusBtn);
+    box.appendChild(lbl);
+    box.appendChild(ctrl);
+    grid.appendChild(box);
+  };
 
-    addPenaltyStepper('İşlek taş atma cezası', c.discardIslekPenalty, (v) =>
-      update101({ penaltiesEnabled: true, discardIslekPenalty: v }),
-    );
-    addPenaltyStepper('Okey atma cezası', c.discardOkeyPenalty, (v) =>
-      update101({ penaltiesEnabled: true, discardOkeyPenalty: v }),
-    );
-    addPenaltyStepper('Okey çaldırma cezası', c.okeyStolenPenalty, (v) =>
-      update101({ penaltiesEnabled: true, okeyStolenPenalty: v }),
-    );
-  } else {
-    const updateDuz = (patch: Partial<DuzOkeyRuleConfig>) => {
-      onConfigChange({
-        ...config,
-        duzOkey: { ...config.duzOkey, ...patch },
-      });
-    };
-    const c = config.duzOkey;
-    addNumberField('Başlangıç puanı', c.startingScore, 4, 100, (v) =>
-      updateDuz({ startingScore: v }),
-    );
-    addNumberField('Normal bitiş düşüşü', c.normalWinPenalty, 1, 20, (v) =>
-      updateDuz({ normalWinPenalty: v }),
-    );
-    addNumberField('Okeyle bitiş düşüşü', c.okeyWinPenalty, 1, 40, (v) =>
-      updateDuz({ okeyWinPenalty: v }),
-    );
-    addNumberField('Çiftle bitiş düşüşü', c.pairsWinPenalty, 1, 40, (v) =>
-      updateDuz({ pairsWinPenalty: v }),
-    );
-    addNumberField(
-      'Çift + Okey bitiş düşüşü',
-      c.okeyAndPairsWinPenalty,
-      1,
-      80,
-      (v) => updateDuz({ okeyAndPairsWinPenalty: v }),
-    );
-    addNumberField('Gösterge düşüşü', c.indicatorShowPenalty, 0, 10, (v) =>
-      updateDuz({ indicatorShowPenalty: v }),
-    );
-    addToggleField('Gösterge gösterme açık', c.indicatorShowEnabled, (v) =>
-      updateDuz({ indicatorShowEnabled: v }),
-    );
-    addToggleField('12-13-1 serisi açık', c.allowWrap12131, (v) =>
-      updateDuz({ allowWrap12131: v }),
-    );
-  }
+  addPenaltyStepper('İşlek taş atma cezası', c.discardIslekPenalty, (v) =>
+    update101({ penaltiesEnabled: true, discardIslekPenalty: v }),
+  );
+  addPenaltyStepper('Okey atma cezası', c.discardOkeyPenalty, (v) =>
+    update101({ penaltiesEnabled: true, discardOkeyPenalty: v }),
+  );
+  addPenaltyStepper('Okey çaldırma cezası', c.okeyStolenPenalty, (v) =>
+    update101({ penaltiesEnabled: true, okeyStolenPenalty: v }),
+  );
 
   rulesBox.appendChild(grid);
   card.appendChild(rulesBox);
@@ -368,7 +325,7 @@ export function renderSettingsModal(
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `okey-ayar-${config.mode}.json`;
+    a.download = 'okey-101-ayar.json';
     a.click();
     URL.revokeObjectURL(url);
     onNotify('Ayar JSON dosyası indirildi.');
@@ -407,8 +364,8 @@ export function renderSettingsModal(
   resetBtn.textContent = 'Standarda Dön';
   resetBtn.disabled = locked;
   resetBtn.addEventListener('click', () => {
-    const std = createStandardRuleConfig(config.mode, {
-      paired: config.mode === 'okey-101' ? config.okey101.paired : false,
+    const std = createStandardRuleConfig({
+      paired: config.okey101.paired,
     });
     onConfigChange(std);
     onNotify('Standart kurallara dönüldü.');
@@ -432,7 +389,7 @@ export function renderSettingsModal(
       row.innerHTML = `
         <span class="preset-row__name">
           <strong>${preset.name}</strong>
-          <small>${preset.config.mode === 'okey-101' ? '101 Okey' : 'Düz Okey'}</small>
+          <small>101 Okey</small>
         </span>
       `;
       const btns = document.createElement('div');

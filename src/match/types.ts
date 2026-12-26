@@ -38,7 +38,6 @@ export interface HandRecord {
   readonly winnerSeat: SeatIndex | null;
   readonly scoresBySeat: readonly [number, number, number, number];
   readonly penalties: readonly HandPenaltyRecord[];
-  readonly indicatorShownBySeat?: SeatIndex | null;
 }
 
 export interface MatchParticipantInput {

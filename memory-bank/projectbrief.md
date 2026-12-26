@@ -1,13 +1,13 @@
-# Proje Özeti — Okey & 101 Okey
+# Proje Özeti — 101 Okey
 
 ## Amaç
-TypeScript + Vite ile 4 kişilik, Türkçe, sabit `1280×720` ölçeklenen gerçek okey masası görünümüyle masaüstü ve yatay mobil tarayıcıda çalışan (responsive/cihaza özel yerleşim yok), backend olmadan GitHub Pages üzerinde statik çalışan Düz Okey ve 101 Okey oyunu.
+TypeScript + Vite ile 4 kişilik, Türkçe, sabit `1280×720` ölçeklenen gerçek okey masası görünümüyle masaüstü ve yatay mobil tarayıcıda çalışan (responsive/cihaza özel yerleşim yok), backend olmadan GitHub Pages üzerinde statik çalışan 101 Okey oyunu.
 
 ## Ekran, Masa ve Arayüz Kararları
 - **Sabit Sahne:** Responsive tasarım ve cihaza özel yerleşim yoktur. Tek sabit `1280×720` sahne oranı bozulmadan ekrana sığacak şekilde ölçeklenir; boşluklar masa renginde (`#24384A`) kalır.
 - **Mobil Yatay ve Geri Tuşu:** Telefonda yalnızca yatay ekran desteklenir; dikeyde `"Telefonu yatay çevir"` uyarısı gösterilir. Sürüklerken sayfa kaymaz veya yakınlaşmaz (`touch-action: none`, Pointer Events; HTML5 drag-and-drop API kullanılmaz). Telefonda geri tuşu ve geri kaydırma hareketi oyundan veya odadan asla çıkarmaz (History API ile yönetilir, oda linki bozulmaz): açık panel, menü veya pencere varsa yalnızca en üsttekini kapatır; hiçbiri açık değilse hiçbir şey yapmaz. Odadan çıkış yalnızca menüden ve onay sorarak yapılır.
 - **Gerçek Okey Masası Yerleşimi:** Üst şerit, işlem şeridi, oyuncu kutuları ve çerçeveler yoktur.
-  - Tam ortada deste (üstünde kalan taş sayısı) ve gösterge durur; okey ayrıca gösterilmez. Yanında küçük yazıyla güncel açma limiti yazar (ör. `"Açma 136 · Çift 6"`). Düz Okey'de merkezde `"Bitir"` bırakma alanı bulunur, 101'e özel öğeler gizlenir.
+  - Tam ortada deste (üstünde kalan taş sayısı) ve gösterge durur; okey ayrıca gösterilmez. Yanında küçük yazıyla güncel açma limiti yazar (ör. `"Açma 136 · Çift 6"`).
   - Köşelerde yalnızca atılan taşlar bulunur (isim yoktur): sağ alt ben, sağ üst sağımdaki, sol üst karşımdaki, sol alt solumdaki (alabileceğim taş).
   - **Rakip Istakaları ve İsimler:** Diğer üç oyuncunun ıstakasının dış yüzü masanın üst, sol ve sağ kenarında ince ahşap şerit olarak görünür; ad ve kalan taş sayısı şeridin üstünde ıstakaya paralel yazar (üstteki düz, yandakiler dik). Oyuncunun kendi adı kendi ıstakasının kenarında durur. Puanlar yalnızca menüde gösterilir.
   - Eli başlatanın adının yanında el boyunca zar simgesi durur. İlk el başlayan rastgele seçilir, sonraki ellerde sağdaki oyuncu başlar.
@@ -39,24 +39,19 @@ TypeScript + Vite ile 4 kişilik, Türkçe, sabit `1280×720` ölçeklenen gerç
 ---
 
 ## Temel Gereksinimler ve Modülerlik
-- **Modülerlik:** Ortak taş mantığı (106 taş, gösterge, okey, sahte okey, seri/grup) tek yerde; Düz Okey ve 101 ayrı modüllerdir. `12-13-1` hem Düz Okey'de hem 101'de standart ayarda AÇIKTIR (`12-13-1 = 26` puan, 1'in puanı 1'dir, 13 ile biten seriye 1 işlenebilir ve işlek taş sayılır); `13-1-2` ikisinde de geçersizdir.
-- **Çok Oyunculu (Aşama 4 — Eşler Arası Ağ ve Yürütücü):** PeerJS üzerinden herkes birbirine doğrudan bağlanır; yetkili host yoktur (ayrıntılar Bölüm D'de).
+- **Modülerlik:** Ortak taş mantığı (106 taş, gösterge, okey, sahte okey, seri/grup/çift doğrulama) `src/core/` altında, 101 Okey kural ve puanlama motoru `src/modes/okey-101/` altında ayrılmıştır. `12-13-1` standart ayarda AÇIKTIR (`12-13-1 = 26` puan, 1'in puanı 1'dir, 13 ile biten seriye 1 işlenebilir ve işlek taş sayılır); `13-1-2` geçersizdir.
+- **Çok Oyunculu (Aşama 4 — Eşler Arası Ağ ve Yürütücü):** PeerJS üzerinden herkes birbirine doğrudan bağlanır; yetkili host yoktur (ayrıntılar Bölüm C'de).
 
 ---
 
-## Kararlar (1–33)
+## Kararlar
 
 ### A. Ortak Taş Mantığı
 1. Gösterge yalnızca 104 sayılı taş arasından rastgele seçilir, sahte okey gösterge olamaz (yeniden çekme mantığı yoktur). Gösterge masada açık kalır, sahte okeyler dahil kalan 105 taş karıştırılıp dağıtılır.
 2. Bir perde iki gerçek okey kullanılabilir.
 3. Çift = aynı renk + aynı sayı. `Taş + Okey` ve `Okey + Okey` de çift sayılır.
 
-### B. Düz Okey
-4. Çok elli oyun. Herkes 20 puanla başlar; normal bitişte diğerlerinden 2, okey atarak veya çiftle bitişte 4, ikisi birdense 8 düşer. Biri `<= 0` olunca oyun biter, en yüksek puan kazanır. Göstergenin eşini ilk hamlesinden önce gösteren diğerlerinden 1 düşürür (ayardan kapatılabilir).
-5. Bitiş taşı ayrı bir "Bitir" alanına bırakılır. El geçersizse taş geri döner, ceza yoktur.
-6. Deste biterse el berabere biter, puan değişmez.
-
-### C. 101 Okey
+### B. 101 Okey Kuralları
 7. **Katlamalı standart ayarda AÇIKTIR.** Önceki en yüksek açış + 1 gerekir (ör. `135` açılırsa sonraki en az `136`). Çiftte `5 → 6 → 7`. İki baraj birbirinden bağımsızdır. Elden bitmede baraj aranmaz.
 8. Açmamış veya açmış oyuncu yandan taş alabilir ama o tur o taşı kullanarak açmak/işlemek zorundadır. Kullanamazsa aldığı taşı sol alt köşeye geri bırakıp desteden çeker; o tur yaptığı açış/işlemeler de eline döner, ceza yoktur. Geri bırakılan taş aynı tur yeniden alınamaz. Desteden çekilen taş hiçbir şekilde geri konamaz.
 9. Oyuncu ilk kez açtığı turda masadaki perlere işleme yapabilir ve perdeki okeyi alabilir.
@@ -74,7 +69,7 @@ TypeScript + Vite ile 4 kişilik, Türkçe, sabit `1280×720` ölçeklenen gerç
 16b. **Son taş zorunluluğu:** Bitmek için elde atılacak son 1 taş kalması zorunludur; 0 taşla bitiş geçersizdir. Oyuncunun elinde atacak taş bırakmayan açış, yeni per/çift veya işleme hamlesine izin verilmez ve nedenini belirten hata mesajı döndürülür.
 16c. **Perden ve çiftten okey alma:** Okey alabilmek için oyuncunun açmış olması gerekir (ilk kez açtığı tur dahil). 3'lü gruptan okey almak için eksik renklerden herhangi birini koymak yeterlidir (okey alındıktan sonra per geçerli kalmalıdır). Seride ve çiftten okey yalnızca yerine geçtiği taşın aynısıyla alınır. Alınan okey o tur kullanılmak zorunda değildir, elde tutulabilir (el sonunda elde kalırsa `101` sayılır).
 
-### D. Masa, Bot, Çok Oyunculu Bağlantı (Aşama 4) ve İş Akışı
+### C. Masa, Bot, Çok Oyunculu Bağlantı (Aşama 4) ve İş Akışı
 17. **Yetkili Host Yok & Eşler Arası Yürütücü (Aşama 4):**
     - Yetkili host yoktur. Odayı kuran yalnızca maç ayarlarını seçer; telefon da oda kurabilir. Herkes `"Hazır"` deyince oyun başlar, boş koltuklara bot oturur.
     - Herkes birbirine doğrudan bağlanır (PeerJS tam ağ). Arka planda tek bir cihaz **yürütücü** olur: hamleleri doğrular, sıralar ve botları oynatır. Yürütücünün arayüzde hiçbir ayrıcalığı veya belirtisi yoktur.
@@ -102,23 +97,22 @@ TypeScript + Vite ile 4 kişilik, Türkçe, sabit `1280×720` ölçeklenen gerç
 21a. **Aşama 4 Zorunlu Dayanıklılık Testleri:** Yürütücünün hamle ortasında düşmesi, aynı anda iki kişinin düşmesi, 3 kişinin düşüp dönmesi, iki yürütücü oluşma ihtimali ve bozuk kopya kurtarma senaryoları test edilmelidir.
 22. Botların adında "Bot" yazar ve hamleleri 1-2 saniye beklemelidir.
 
-### E. Kural Yapılandırması, Sıralama ve Kayıt
-23. Hiçbir ceza, ödül, çarpan veya baraj koda gömülmez; hepsi tek bir `RuleConfig`'den gelir. Standart ayar tek dosyada sabit durur: önceki maddelerdeki değerler, 101'de 5 el, `12-13-1` açık, çift işleme açık, katlamalı açık, üç ceza türü `101`.
-24. Ayar ekranı: Odayı kuran maçtan önce tüm kuralları ve puanları değiştirebilir (üç ceza ayarı `"-"`/`"+"` ile `Kapalı, 101..1010`), adla kaydedip JSON olarak dışa/içe aktarabilir, standarda dönebilir. Ayarlar lobide herkese görünür, oyun başlayınca kilitlenir. **Sıralama dışı kuralı:** 101'de yalnızca ceza ayarları veya eşli/eşsiz tercihi değiştirildiyse maç yine standart (sıralamaya dahil) sayılır ve ayarlı ceza puana aynen eklenir. Diğer kurallardan herhangi biri (el sayısı, baraj, katlamalı, `12-13-1`, çift işleme, çarpanlar, açmayan puanı vb.) standarttan farklıysa maç `"Sıralama dışı"` olur ve lobide `"Sıralama dışı"` yazar. Leaderboard'da farklı ceza ayarları için ayrım yapılmaz; kullanılan ayarlar maç kaydında saklanır. Botlu maçlar ayrı sekmede kalır.
-25. Sıralama kalıcıdır; lig, sezon veya sıfırlama yoktur. Düz Okey ve 101 ayrı tutulur. Standart ayarla, 4 insanla başlayan maçlar ana sıralamaya girer. Standart ayarlı botlu maçlar ayrı `"Botlara karşı"` sekmesinde aynı istatistiklerle tutulur, botlar listelenmez.
-26. Bireysel net puan (artı her zaman iyi):
+### D. Kural Yapılandırması, Sıralama ve Kayıt
+23. Hiçbir ceza, ödül, çarpan veya baraj koda gömülmez; hepsi tek bir `RuleConfig`'den gelir (`mode: "101"`). Standart ayar tek dosyada sabit durur: önceki maddelerdeki değerler, 5 el, `12-13-1` açık, çift işleme açık, katlamalı açık, üç ceza türü `101`.
+24. Ayar ekranı: Odayı kuran maçtan önce tüm kuralları ve puanları değiştirebilir (üç ceza ayarı `"-"`/`"+"` ile `Kapalı, 101..1010`), adla kaydedip JSON olarak dışa/içe aktarabilir, standarda dönebilir. Ayarlar lobide herkese görünür, oyun başlayınca kilitlenir. **Sıralama dışı kuralı:** Yalnızca ceza ayarları veya eşli/eşsiz tercihi değiştirildiyse maç yine standart (sıralamaya dahil) sayılır ve ayarlı ceza puana aynen eklenir. Diğer kurallardan herhangi biri (el sayısı, baraj, katlamalı, `12-13-1`, çift işleme, çarpanlar, açmayan puanı vb.) standarttan farklıysa maç `"Sıralama dışı"` olur ve lobide `"Sıralama dışı"` yazar. Leaderboard'da farklı ceza ayarları için ayrım yapılmaz; kullanılan ayarlar maç kaydında saklanır. Botlu maçlar ayrı sekmede kalır.
+25. Sıralama kalıcıdır; lig, sezon veya sıfırlama yoktur ve yalnızca 101 Okey içindir. Standart ayarla, 4 insanla başlayan maçlar ana sıralamaya girer. Standart ayarlı botlu maçlar ayrı `"Botlara karşı"` sekmesinde aynı istatistiklerle tutulur, botlar listelenmez.
+26. Bireysel net puan (101 Okey, artı her zaman iyi):
     - **101 eşsiz:** `diğer üç oyuncunun puan ortalaması - kendi puanı`
     - **101 eşli:** `iki rakibin puan ortalaması - kendi puanı`
-    - **Düz Okey:** `kendi puanı - diğer üç oyuncunun puan ortalaması`
 27. Eşli oyunda herkesin puanı ve cezası kendine yazılır. Takım puanı iki eşin puanının, takım net puanı da net puanlarının toplamıdır (ayrı hesap yazılmaz). Biri bitince eşinin o eldeki taş puanı `0`'dır, cezaları kalır. Takım tablosu yalnızca o ikilinin eş olduğu maçları toplar. `Ali+Ayşe` ile `Ayşe+Ali` aynı takımdır.
 28. Yarıda çıkanın yerine (çoğunluk isterse) bot geçer, maç tamamlanır ve (Madde 21'deki (a) seçeneğiyle devralınmadıysa) sonuç çıkana yazılır; maç bitmeden dönerse devam eder. Devralma maçı botlu yapmaz. Baştan botlu maça sonradan giren kişi oynayabilir ama o maç onun istatistiğine yazılmaz.
-29. Leaderboard: bireysel ve takım tabloları. 101 bireysel tablosunda eşli ve eşsiz maçlar tek tabloda toplanır ve `"Tümü / Eşsiz / Eşli"` filtresi bulunur (varsayılan: `"Tümü"`). Varsayılan sıralama toplam net puan, isteğe bağlı maç başına ortalama. Ayrıca maç, galibiyet, kazanma yüzdesi, en iyi ve en kötü maç, son 5 maç, bitiş türleri, yenen ceza gösterilir.
-30. Karşılaşma ekranı: İki oyuncu veya iki takım seçilince aralarındaki galibiyet ve toplam puan farkı gösterilir. Eş oldukları maçlar oyuncu karşılaşmasına girmez.
-31. Grafik: Maç maç toplam net puan. Çizgiler renkle birlikte ad etiketi ve çizgi stiliyle de ayrılır.
-32. Kayıt: İlk girişte ad seçilir, kalıcı `playerId` üretilir, profil dışa/içe aktarılabilir. Biten her maç benzersiz kimlik, tarih, mod, ayarlar, oyuncular, takımlar, el el puanlar ve cezalarla IndexedDB'ye yazılır. Oyuncular bağlanınca kayıtlar maç kimliğine göre çift oluşmadan birleştirilir. JSON yedek alma/yükleme vardır. GitHub API veya token kullanılmaz.
+29. Leaderboard (yalnızca 101 Okey): bireysel ve takım tabloları. Bireysel tabloda eşli ve eşsiz maçlar tek tabloda toplanır ve `"Tümü / Eşsiz / Eşli"` filtresi bulunur (varsayılan: `"Tümü"`). Varsayılan sıralama toplam net puan, isteğe bağlı maç başına ortalama. Ayrıca maç, galibiyet, kazanma yüzdesi, en iyi ve en kötü maç, son 5 maç, bitiş türleri, yenen ceza gösterilir.
+30. Karşılaşma ekranı: İki oyuncu veya iki takım seçilince aralarındaki 101 Okey galibiyet ve toplam puan farkı gösterilir. Eş oldukları maçlar oyuncu karşılaşmasına girmez.
+31. Grafik: Maç maç toplam net puan (101 Okey). Çizgiler renkle birlikte ad etiketi ve çizgi stiliyle de ayrılır.
+32. Kayıt: İlk girişte ad seçilir, kalıcı `playerId` üretilir, profil dışa/içe aktarılabilir. Biten her maç benzersiz kimlik, tarih, `mode: "101"`, ayarlar, oyuncular, takımlar, el el puanlar ve cezalarla IndexedDB'ye yazılır. Oyuncular bağlanınca kayıtlar maç kimliğine göre çift oluşmadan birleştirilir. JSON yedek alma/yükleme vardır. GitHub API veya token kullanılmaz.
 33. Aşamalar:
-    1. Ortak taş mantığı + `RuleConfig` + maç sonucu tipi + Düz Okey (arayüzden bağımsız, testleriyle)
+    1. Ortak taş mantığı + `RuleConfig` + maç sonucu tipi (arayüzden bağımsız, testleriyle)
     2. 101 Okey kuralları ve puanlama (arayüzden bağımsız, testleriyle)
-    3. Arayüz + ayar ekranı + botlar (tek cihazda iki mod)
-    4. Çok oyunculu bağlantı (PeerJS eşler arası ağ + yürütücü + kopyalama) + maç kaydı (IndexedDB & senkronizasyon)
-    5. Leaderboard, karşılaşma ekranı ve grafik
+    3. 101 Okey arayüz + ayar ekranı + botlar (tek cihazda 1 insan + 3 bot)
+    4. 101 Okey çok oyunculu bağlantı (PeerJS eşler arası ağ + yürütücü + kopyalama + mola/oylama/koltuk devralma) + maç kaydı (`mode: "101"`, IndexedDB & P2P senkronizasyon)
+    5. 101 Okey leaderboard (bireysel + takım + `"Botlara karşı"` sekmesi), karşılaşma ekranı ve net puan grafiği

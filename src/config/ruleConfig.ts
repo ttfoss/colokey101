@@ -1,17 +1,4 @@
-export type GameMode = 'duz-okey' | 'okey-101';
-
-export interface DuzOkeyRuleConfig {
-  readonly startingScore: number;
-  readonly normalWinPenalty: number;
-  readonly okeyWinPenalty: number;
-  readonly pairsWinPenalty: number;
-  readonly okeyAndPairsWinPenalty: number;
-  readonly indicatorShowEnabled: boolean;
-  readonly indicatorShowPenalty: number;
-  readonly allowWrap12131: boolean;
-  readonly handSize: number;
-  readonly pairsCountToWin: number;
-}
+export type GameMode = '101';
 
 export const PENALTY_STEP = 101;
 export const PENALTY_MAX = 1010;
@@ -40,7 +27,6 @@ export interface Okey101RuleConfig {
 
 export interface RuleConfig {
   readonly mode: GameMode;
-  readonly duzOkey: DuzOkeyRuleConfig;
   readonly okey101: Okey101RuleConfig;
 }
 
@@ -48,20 +34,6 @@ export interface RuleConfig {
  * Karar #23: Standart ayar tek dosyada sabit durur.
  * Hiçbir ceza, ödül, çarpan veya baraj koda gömülmez; hepsi RuleConfig'den gelir.
  */
-export const STANDARD_DUZ_OKEY_CONFIG: Readonly<DuzOkeyRuleConfig> =
-  Object.freeze({
-    startingScore: 20,
-    normalWinPenalty: 2,
-    okeyWinPenalty: 4,
-    pairsWinPenalty: 4,
-    okeyAndPairsWinPenalty: 8,
-    indicatorShowEnabled: true,
-    indicatorShowPenalty: 1,
-    allowWrap12131: true,
-    handSize: 14,
-    pairsCountToWin: 7,
-  });
-
 export const STANDARD_OKEY_101_CONFIG: Readonly<Okey101RuleConfig> =
   Object.freeze({
     totalHands: 5,
@@ -85,13 +57,11 @@ export const STANDARD_OKEY_101_CONFIG: Readonly<Okey101RuleConfig> =
     eldenWinMultiplier: 2,
   });
 
-export function createStandardRuleConfig(
-  mode: GameMode,
-  options?: { readonly paired?: boolean },
-): RuleConfig {
+export function createStandardRuleConfig(options?: {
+  readonly paired?: boolean;
+}): RuleConfig {
   return {
-    mode,
-    duzOkey: { ...STANDARD_DUZ_OKEY_CONFIG },
+    mode: '101',
     okey101: {
       ...STANDARD_OKEY_101_CONFIG,
       paired: options?.paired ?? STANDARD_OKEY_101_CONFIG.paired,
@@ -101,29 +71,11 @@ export function createStandardRuleConfig(
 
 /**
  * Karar #23, #24 ve Madde 6:
- * - Düz Okey'de tüm Düz Okey alanları standarda eşit olmalıdır.
- * - 101'de eşli oyun (paired) ve ceza ayarları (penaltiesEnabled, discardOkeyPenalty,
+ * - Eşli oyun (paired) ve ceza ayarları (penaltiesEnabled, discardOkeyPenalty,
  *   discardIslekPenalty, okeyStolenPenalty) sıralama dışı sayılmaz.
  * - Diğer kurallardan herhangi biri standarttan farklıysa maç sıralama dışı olur.
  */
 export function isStandardRuleConfig(config: RuleConfig): boolean {
-  if (config.mode === 'duz-okey') {
-    const a = config.duzOkey;
-    const b = STANDARD_DUZ_OKEY_CONFIG;
-    return (
-      a.startingScore === b.startingScore &&
-      a.normalWinPenalty === b.normalWinPenalty &&
-      a.okeyWinPenalty === b.okeyWinPenalty &&
-      a.pairsWinPenalty === b.pairsWinPenalty &&
-      a.okeyAndPairsWinPenalty === b.okeyAndPairsWinPenalty &&
-      a.indicatorShowEnabled === b.indicatorShowEnabled &&
-      a.indicatorShowPenalty === b.indicatorShowPenalty &&
-      a.allowWrap12131 === b.allowWrap12131 &&
-      a.handSize === b.handSize &&
-      a.pairsCountToWin === b.pairsCountToWin
-    );
-  }
-
   const a = config.okey101;
   const b = STANDARD_OKEY_101_CONFIG;
   return (
@@ -154,15 +106,11 @@ export function parseRuleConfig(json: string): RuleConfig {
     throw new Error('Geçersiz RuleConfig JSON formatı.');
   }
   const obj = parsed as Partial<RuleConfig>;
-  if (obj.mode !== 'duz-okey' && obj.mode !== 'okey-101') {
+  if (obj.mode !== '101') {
     throw new Error('Geçersiz oyun modu.');
   }
   return {
-    mode: obj.mode,
-    duzOkey: {
-      ...STANDARD_DUZ_OKEY_CONFIG,
-      ...(obj.duzOkey ?? {}),
-    },
+    mode: '101',
     okey101: {
       ...STANDARD_OKEY_101_CONFIG,
       ...(obj.okey101 ?? {}),

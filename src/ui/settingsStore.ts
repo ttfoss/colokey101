@@ -59,10 +59,10 @@ export function saveUiPreferences(prefs: UiPreferences): void {
 export function loadLastRuleConfig(): RuleConfig {
   try {
     const raw = window.localStorage.getItem(LAST_CONFIG_KEY);
-    if (!raw) return createStandardRuleConfig('okey-101');
+    if (!raw) return createStandardRuleConfig();
     return parseRuleConfig(raw);
   } catch {
-    return createStandardRuleConfig('okey-101');
+    return createStandardRuleConfig();
   }
 }
 

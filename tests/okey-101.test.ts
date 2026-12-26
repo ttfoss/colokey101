@@ -85,7 +85,7 @@ function setupCustomState(params: {
   handNumber?: number;
   scores?: [number, number, number, number];
 }): Okey101MatchState {
-  const config = params.config ?? createStandardRuleConfig('okey-101');
+  const config = params.config ?? createStandardRuleConfig();
   const base = createOkey101Match({
     config,
     dealerSeat: 0,
@@ -282,7 +282,7 @@ describe('101 Okey Motoru — Dağıtım ve Temel Akış', () => {
 
     // Özel ayarda 12-13-1 kapatılabilir
     const noWrapConfig = {
-      ...createStandardRuleConfig('okey-101'),
+      ...createStandardRuleConfig(),
       okey101: { ...STANDARD_OKEY_101_CONFIG, allowWrap12131: false },
     };
     const noWrapState = setupCustomState({
@@ -304,7 +304,7 @@ describe('101 Okey Motoru — Dağıtım ve Temel Akış', () => {
 
 describe('101 Okey — Açış, Katlamalı ve Çift Açan Kısıtları', () => {
   it('101 barajını geçen seri/grup açışını kabul eder ve standart katlamalıda barajı +1 artırır (135->136, 5 çift->6 çift); çift barajı bağımsızdır', () => {
-    const katConfig = createStandardRuleConfig('okey-101');
+    const katConfig = createStandardRuleConfig();
     expect(katConfig.okey101.katlamali).toBe(true);
 
     // Seat 1: 135 puan açar (36 + 36 + 33 + 30 = 135)
@@ -1079,7 +1079,7 @@ describe('101 Okey — Cezalar, Puanlama, Çarpanlar, Deste Bitişi ve Eşli Oyu
   });
 
   it('elde kalan gerçek okey 101, sahte okey temsil ettiği sayı kadar puan sayılır', () => {
-    const config = createStandardRuleConfig('okey-101');
+    const config = createStandardRuleConfig();
     const score = calculateHandTilesScore(
       [nt('black', 5, 0), fj(0), nt('red', 10)],
       OKEY_SPEC, // Siyah 5 -> sahte okey = 5 puan
@@ -1137,7 +1137,7 @@ describe('101 Okey — Cezalar, Puanlama, Çarpanlar, Deste Bitişi ve Eşli Oyu
   });
 
   it('eşli oyunda (0-2 vs 1-3) biri bitince eşinin taş puanı 0 olur, cezası kalır; her oyuncu işlemek için kendi açmalıdır', () => {
-    const pairedConfig = createStandardRuleConfig('okey-101', { paired: true });
+    const pairedConfig = createStandardRuleConfig({ paired: true });
     const tableRun = makeTableMeld(1, 0, [nt('red', 4), nt('red', 5), nt('red', 6)]);
     const islekForPartner = nt('red', 7);
     const finishTile = nt('blue', 1);
@@ -1216,7 +1216,7 @@ describe('101 Okey — Cezalar, Puanlama, Çarpanlar, Deste Bitişi ve Eşli Oyu
 
   it('toplam el sayısı tamamlanınca maç biter, en düşük puan kazanır ve MatchRecord ile uyumludur', () => {
     const twoHandConfig = {
-      ...createStandardRuleConfig('okey-101'),
+      ...createStandardRuleConfig(),
       okey101: { ...STANDARD_OKEY_101_CONFIG, totalHands: 2 },
     };
 
@@ -1329,7 +1329,7 @@ describe('101 Okey — Cezalar, Puanlama, Çarpanlar, Deste Bitişi ve Eşli Oyu
     });
 
     const noPenaltyConfig = {
-      ...createStandardRuleConfig('okey-101'),
+      ...createStandardRuleConfig(),
       okey101: { ...STANDARD_OKEY_101_CONFIG, penaltiesEnabled: false },
     };
     const stateDisabled = setupCustomState({
@@ -1474,7 +1474,7 @@ describe('101 Okey — Yeni Kurallar (Çift İşleme, Okey Çaldırma, Özelleş
       hands: [[nt('black', 1)], [keep2], [], [nt('yellow', 4)]],
       openStatus: ['none', 'melds', 'pairs', 'none'],
       okeySpec: OKEY_SPEC,
-      config: createStandardRuleConfig('okey-101'),
+      config: createStandardRuleConfig(),
       finishKind: 'normal',
       winnerSeat: 2,
       penalties: [],
@@ -1483,7 +1483,7 @@ describe('101 Okey — Yeni Kurallar (Çift İşleme, Okey Çaldırma, Özelleş
 
     // Ayardan çift işleme kapatıldığında reddedilir
     const disabledCfg = {
-      ...createStandardRuleConfig('okey-101'),
+      ...createStandardRuleConfig(),
       okey101: { ...STANDARD_OKEY_101_CONFIG, pairLayoffEnabled: false },
     };
     const disabledState = setupCustomState({
@@ -1512,7 +1512,7 @@ describe('101 Okey — Yeni Kurallar (Çift İşleme, Okey Çaldırma, Özelleş
     };
 
     const customPenaltyCfg = {
-      ...createStandardRuleConfig('okey-101'),
+      ...createStandardRuleConfig(),
       okey101: {
         ...STANDARD_OKEY_101_CONFIG,
         okeyStolenPenalty: 202,
@@ -1621,7 +1621,7 @@ describe('101 Okey — Yeni Kurallar (Çift İşleme, Okey Çaldırma, Özelleş
     expect(selfRes.state.hand.penalties).toHaveLength(0);
 
     // 3) Eşli oyunda eşinin (0 <-> 2) okeyini alana ceza yazılmaz
-    const pairedCfg = createStandardRuleConfig('okey-101', { paired: true });
+    const pairedCfg = createStandardRuleConfig({ paired: true });
     const partnerTakeState = setupCustomState({
       config: pairedCfg,
       currentSeat: 2,

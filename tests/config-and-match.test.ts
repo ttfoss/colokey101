@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import {
-  STANDARD_DUZ_OKEY_CONFIG,
   STANDARD_OKEY_101_CONFIG,
   createStandardRuleConfig,
   isStandardRuleConfig,
@@ -59,18 +58,11 @@ function makeParticipants(
 }
 
 describe('RuleConfig ve Standart Ayarlar', () => {
-  it('standart Düz Okey ve 101 ayarlarını doğru üretir ve tanır', () => {
-    const duz = createStandardRuleConfig('duz-okey');
-    expect(isStandardRuleConfig(duz)).toBe(true);
-    expect(duz.duzOkey.startingScore).toBe(20);
-    expect(duz.duzOkey.allowWrap12131).toBe(true);
-
-    const okey101Unpaired = createStandardRuleConfig('okey-101', {
-      paired: false,
-    });
-    const okey101Paired = createStandardRuleConfig('okey-101', {
-      paired: true,
-    });
+  it('standart 101 ayarlarını mode="101" ile doğru üretir ve tanır', () => {
+    const okey101Unpaired = createStandardRuleConfig({ paired: false });
+    const okey101Paired = createStandardRuleConfig({ paired: true });
+    expect(okey101Unpaired.mode).toBe('101');
+    expect(okey101Paired.mode).toBe('101');
     expect(isStandardRuleConfig(okey101Unpaired)).toBe(true);
     expect(isStandardRuleConfig(okey101Paired)).toBe(true);
     expect(okey101Unpaired.okey101.totalHands).toBe(5);
@@ -83,7 +75,7 @@ describe('RuleConfig ve Standart Ayarlar', () => {
 
   it('yalnızca ceza ayarları değiştirildiğinde maç yine sıralamaya girer; diğer kural değişimleri sıralama dışı sayılır (Madde 6)', () => {
     const customPenaltiesOnly = {
-      ...createStandardRuleConfig('okey-101'),
+      ...createStandardRuleConfig(),
       okey101: {
         ...STANDARD_OKEY_101_CONFIG,
         discardOkeyPenalty: 303,
@@ -93,35 +85,30 @@ describe('RuleConfig ve Standart Ayarlar', () => {
     };
     expect(isStandardRuleConfig(customPenaltiesOnly)).toBe(true);
 
-    const customDuz = {
-      ...createStandardRuleConfig('duz-okey'),
-      duzOkey: { ...STANDARD_DUZ_OKEY_CONFIG, startingScore: 30 },
-    };
-    expect(isStandardRuleConfig(customDuz)).toBe(false);
-
     const custom101Kat = {
-      ...createStandardRuleConfig('okey-101'),
+      ...createStandardRuleConfig(),
       okey101: { ...STANDARD_OKEY_101_CONFIG, katlamali: false },
     };
     expect(isStandardRuleConfig(custom101Kat)).toBe(false);
 
     const custom101PairLayoff = {
-      ...createStandardRuleConfig('okey-101'),
+      ...createStandardRuleConfig(),
       okey101: { ...STANDARD_OKEY_101_CONFIG, pairLayoffEnabled: false },
     };
     expect(isStandardRuleConfig(custom101PairLayoff)).toBe(false);
 
     const custom101Wrap = {
-      ...createStandardRuleConfig('okey-101'),
+      ...createStandardRuleConfig(),
       okey101: { ...STANDARD_OKEY_101_CONFIG, allowWrap12131: false },
     };
     expect(isStandardRuleConfig(custom101Wrap)).toBe(false);
   });
 
-  it('JSON dışa/içe aktarımında birebir korunur', () => {
-    const cfg = createStandardRuleConfig('okey-101', { paired: true });
+  it('JSON dışa/içe aktarımında birebir korunur ve geçersiz modu reddeder', () => {
+    const cfg = createStandardRuleConfig({ paired: true });
     const json = serializeRuleConfig(cfg);
     expect(parseRuleConfig(json)).toEqual(cfg);
+    expect(() => parseRuleConfig(JSON.stringify({ mode: 'duz-okey' }))).toThrow();
   });
 });
 
@@ -132,19 +119,8 @@ describe('Maç Sonucu ve Net Puan Hesaplaması (Karar #26 & #27)', () => {
     );
   });
 
-  it('Düz Okey bireysel net puanı: kendi puanı - diğer üçünün ortalaması', () => {
-    const net = calculateIndividualNetScores('duz-okey', false, [18, 12, 6, 0]);
-    // seat 0: 18 - (12+6+0)/3 = 18 - 6 = +12
-    expect(net[0]).toBeCloseTo(12);
-    // seat 3: 0 - (18+12+6)/3 = 0 - 12 = -12
-    expect(net[3]).toBeCloseTo(-12);
-    expect(net[0] + net[1] + net[2] + net[3]).toBeCloseTo(0);
-  });
-
   it('101 eşsiz bireysel net puanı: diğer üçünün ortalaması - kendi puanı', () => {
-    const net = calculateIndividualNetScores('okey-101', false, [
-      -100, 200, 300, 400,
-    ]);
+    const net = calculateIndividualNetScores(false, [-100, 200, 300, 400]);
     // seat 0: (200+300+400)/3 - (-100) = 300 - (-100) = +400
     expect(net[0]).toBeCloseTo(400);
     // seat 3: (-100+200+300)/3 - 400 = 133.333 - 400 = -266.666
@@ -153,7 +129,7 @@ describe('Maç Sonucu ve Net Puan Hesaplaması (Karar #26 & #27)', () => {
   });
 
   it('101 eşli bireysel ve takım net puanı: iki rakibin ortalaması - kendi puanı; takım = iki eşin toplamı', () => {
-    const cfg = createStandardRuleConfig('okey-101', { paired: true });
+    const cfg = createStandardRuleConfig({ paired: true });
     // Takım 0-2: Ali (-101), Ayşe (0) -> toplam -101
     // Takım 1-3: Veli (202), Fatma (100) -> toplam 302
     const record = buildMatchRecord({
@@ -165,6 +141,7 @@ describe('Maç Sonucu ve Net Puan Hesaplaması (Karar #26 & #27)', () => {
       hands: [],
     });
 
+    expect(record.mode).toBe('101');
     expect(record.isRanked).toBe(true);
     expect(record.isBotMatch).toBe(false);
 
@@ -186,15 +163,16 @@ describe('Maç Sonucu ve Net Puan Hesaplaması (Karar #26 & #27)', () => {
     expect(team13.isWinner).toBe(false);
   });
 
-  it('botlu standart maç isBotMatch=true ve isRanked=false olur', () => {
+  it('botlu standart 101 maçı mode="101", isBotMatch=true ve isRanked=false olur', () => {
     const record = buildMatchRecord({
       matchId: 'm-bot',
       playedAt: '2026-12-26T10:00:00.000Z',
-      config: createStandardRuleConfig('duz-okey'),
+      config: createStandardRuleConfig(),
       participants: makeParticipants(true),
-      totalScores: [20, 10, 4, 0],
+      totalScores: [-101, 200, 150, 300],
       hands: [],
     });
+    expect(record.mode).toBe('101');
     expect(record.isStandardConfig).toBe(true);
     expect(record.isBotMatch).toBe(true);
     expect(record.isRanked).toBe(false);

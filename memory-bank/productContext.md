@@ -1,7 +1,7 @@
 # Ürün Bağlamı (Product Context)
 
 ## Neden Bu Proje?
-Arkadaş gruplarının kurulum veya sunucu gerektirmeden, yalnızca bir tarayıcı linkiyle masaüstü ve yatay mobil tarayıcıda gerçek masa kurallarına sadık Düz Okey ve 101 Okey oynayabilmesi; renk körlüğü yaşayan kullanıcılar dahil herkesin taşları ve oyun durumunu hatasız ayırt edebilmesi.
+Arkadaş gruplarının kurulum veya sunucu gerektirmeden, yalnızca bir tarayıcı linkiyle masaüstü ve yatay mobil tarayıcıda gerçek masa kurallarına sadık 101 Okey oynayabilmesi; renk körlüğü yaşayan kullanıcılar dahil herkesin taşları ve oyun durumunu hatasız ayırt edebilmesi.
 
 ## Kullanıcı Deneyimi İlkeleri
 - **Sade Gerçek Okey Masası (Sabit 1280×720):** Üst şerit, işlem şeridi veya oyuncu kutusu kalabalığı yoktur. Tek sabit `1280×720` sahne oranı korunarak ekrana ölçeklenir, boşluklar `#24384A` masa renginde kalır. Mobilde yalnızca yatay ekran desteklenir (dikeyde `"Telefonu yatay çevir"`), geri tuşu/kaydırma oyundan çıkarmaz.

@@ -211,7 +211,7 @@ function setupFakeBrowserEnv() {
     innerHeight: 720,
     location: {
       pathname: '/',
-      search: '?mode=okey-101&start=1',
+      search: '?start=1',
       hash: '',
     },
     history: {
