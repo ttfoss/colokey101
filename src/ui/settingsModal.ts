@@ -126,33 +126,51 @@ export function renderSettingsModal(
   const grid = document.createElement('div');
   grid.className = 'settings-grid';
 
-  const addNumberField = (
+  const addStepperField = (
     labelText: string,
     value: number,
     min: number,
     max: number,
+    step: number,
     onChange: (v: number) => void,
+    formatValue: (v: number) => string = (v) => String(v),
   ) => {
-    const field = document.createElement('label');
-    field.className = 'settings-field';
-    const span = document.createElement('span');
-    span.textContent = labelText;
-    const input = document.createElement('input');
-    input.type = 'number';
-    input.value = String(value);
-    input.min = String(min);
-    input.max = String(max);
-    input.disabled = locked;
-    input.addEventListener('change', () => {
-      const parsed = Number(input.value);
-      if (Number.isFinite(parsed)) {
-        const clamped = Math.max(min, Math.min(max, Math.round(parsed)));
-        onChange(clamped);
-      }
+    const box = document.createElement('div');
+    box.className = 'settings-field settings-field--stepper';
+    const lbl = document.createElement('span');
+    lbl.textContent = labelText;
+
+    const ctrl = document.createElement('div');
+    ctrl.className = 'penalty-stepper';
+
+    const minusBtn = document.createElement('button');
+    minusBtn.type = 'button';
+    minusBtn.className = 'btn btn--sm penalty-stepper__btn';
+    minusBtn.textContent = '−';
+    minusBtn.disabled = locked || value <= min;
+    minusBtn.addEventListener('click', () => {
+      onChange(Math.max(min, value - step));
     });
-    field.appendChild(span);
-    field.appendChild(input);
-    grid.appendChild(field);
+
+    const valEl = document.createElement('span');
+    valEl.className = 'penalty-stepper__val';
+    valEl.textContent = formatValue(value);
+
+    const plusBtn = document.createElement('button');
+    plusBtn.type = 'button';
+    plusBtn.className = 'btn btn--sm penalty-stepper__btn';
+    plusBtn.textContent = '+';
+    plusBtn.disabled = locked || value >= max;
+    plusBtn.addEventListener('click', () => {
+      onChange(Math.min(max, value + step));
+    });
+
+    ctrl.appendChild(minusBtn);
+    ctrl.appendChild(valEl);
+    ctrl.appendChild(plusBtn);
+    box.appendChild(lbl);
+    box.appendChild(ctrl);
+    grid.appendChild(box);
   };
 
   const addToggleField = (
@@ -181,35 +199,37 @@ export function renderSettingsModal(
     });
   };
   const c = config.okey101;
-  addNumberField('Toplam el sayısı', c.totalHands, 1, 21, (v) =>
+  const fmtMult = (v: number) => `×${v}`;
+  const fmtPenalty = (v: number) => (v === 0 ? 'Kapalı' : String(v));
+
+  addStepperField('Toplam el sayısı', c.totalHands, 1, 21, 1, (v) =>
     update101({ totalHands: v }),
   );
-  addNumberField('İlk seri açış barajı', c.minOpenPoints, 1, 250, (v) =>
-    update101({ minOpenPoints: v }),
-  );
-  addNumberField('İlk çift açış barajı', c.minOpenPairs, 1, 10, (v) =>
-    update101({ minOpenPairs: v }),
-  );
-  addNumberField('Bitiş ödülü', c.winScore, -1000, 0, (v) =>
+  addStepperField('Bitiş ödülü', c.winScore, -PENALTY_MAX, 0, PENALTY_STEP, (v) =>
     update101({ winScore: v }),
   );
-  addNumberField('Açmama puanı', c.unopenedScore, 0, 1000, (v) =>
+  addStepperField('Açmama puanı', c.unopenedScore, 0, PENALTY_MAX, PENALTY_STEP, (v) =>
     update101({ unopenedScore: v }),
   );
-  addNumberField('Elde kalan okey puanı', c.remainingOkeyScore, 0, 500, (v) =>
-    update101({ remainingOkeyScore: v }),
+  addStepperField(
+    'Elde kalan okey puanı',
+    c.remainingOkeyScore,
+    0,
+    PENALTY_MAX,
+    PENALTY_STEP,
+    (v) => update101({ remainingOkeyScore: v }),
   );
-  addNumberField('Çift açan çarpanı', c.pairOpenMultiplier, 1, 8, (v) =>
-    update101({ pairOpenMultiplier: v }),
+  addStepperField('Çift açan çarpanı', c.pairOpenMultiplier, 1, 8, 1, (v) =>
+    update101({ pairOpenMultiplier: v }), fmtMult,
   );
-  addNumberField('Çiftle bitiş çarpanı', c.pairWinMultiplier, 1, 8, (v) =>
-    update101({ pairWinMultiplier: v }),
+  addStepperField('Çiftle bitiş çarpanı', c.pairWinMultiplier, 1, 8, 1, (v) =>
+    update101({ pairWinMultiplier: v }), fmtMult,
   );
-  addNumberField('Okeyle bitiş çarpanı', c.okeyWinMultiplier, 1, 8, (v) =>
-    update101({ okeyWinMultiplier: v }),
+  addStepperField('Okeyle bitiş çarpanı', c.okeyWinMultiplier, 1, 8, 1, (v) =>
+    update101({ okeyWinMultiplier: v }), fmtMult,
   );
-  addNumberField('Elden bitiş çarpanı', c.eldenWinMultiplier, 1, 8, (v) =>
-    update101({ eldenWinMultiplier: v }),
+  addStepperField('Elden bitiş çarpanı', c.eldenWinMultiplier, 1, 8, 1, (v) =>
+    update101({ eldenWinMultiplier: v }), fmtMult,
   );
   addToggleField('Eşli oyun (0-2 vs 1-3)', c.paired, (v) =>
     update101({ paired: v }),
@@ -226,62 +246,32 @@ export function renderSettingsModal(
   addToggleField('Yandan alınan taşta 10 kat / 20 kat cezası', c.discardTenFoldPenaltyEnabled, (v) =>
     update101({ discardTenFoldPenaltyEnabled: v }),
   );
-
-  // Madde 4: Ceza ayarları yalnızca "-" ve "+" düğmeleriyle 101'er artar/azalır (Kapalı, 101 .. 1010)
-  const addPenaltyStepper = (
-    labelText: string,
-    currentValue: number,
-    onStep: (next: number) => void,
-  ) => {
-    const effectiveVal = c.penaltiesEnabled ? currentValue : 0;
-    const box = document.createElement('div');
-    box.className = 'settings-field settings-field--stepper';
-    const lbl = document.createElement('span');
-    lbl.textContent = labelText;
-
-    const ctrl = document.createElement('div');
-    ctrl.className = 'penalty-stepper';
-
-    const minusBtn = document.createElement('button');
-    minusBtn.type = 'button';
-    minusBtn.className = 'btn btn--sm penalty-stepper__btn';
-    minusBtn.textContent = '−';
-    minusBtn.disabled = locked || effectiveVal <= 0;
-    minusBtn.addEventListener('click', () => {
-      const nextVal = Math.max(0, effectiveVal - PENALTY_STEP);
-      onStep(nextVal);
-    });
-
-    const valEl = document.createElement('span');
-    valEl.className = 'penalty-stepper__val';
-    valEl.textContent = effectiveVal === 0 ? 'Kapalı' : String(effectiveVal);
-
-    const plusBtn = document.createElement('button');
-    plusBtn.type = 'button';
-    plusBtn.className = 'btn btn--sm penalty-stepper__btn';
-    plusBtn.textContent = '+';
-    plusBtn.disabled = locked || effectiveVal >= PENALTY_MAX;
-    plusBtn.addEventListener('click', () => {
-      const nextVal = Math.min(PENALTY_MAX, effectiveVal + PENALTY_STEP);
-      onStep(nextVal);
-    });
-
-    ctrl.appendChild(minusBtn);
-    ctrl.appendChild(valEl);
-    ctrl.appendChild(plusBtn);
-    box.appendChild(lbl);
-    box.appendChild(ctrl);
-    grid.appendChild(box);
-  };
-
-  addPenaltyStepper('İşlek taş atma cezası', c.discardIslekPenalty, (v) =>
-    update101({ penaltiesEnabled: true, discardIslekPenalty: v }),
+  addStepperField(
+    'İşlek taş atma cezası',
+    c.penaltiesEnabled ? c.discardIslekPenalty : 0,
+    0,
+    PENALTY_MAX,
+    PENALTY_STEP,
+    (v) => update101({ penaltiesEnabled: true, discardIslekPenalty: v }),
+    fmtPenalty,
   );
-  addPenaltyStepper('Okey atma cezası', c.discardOkeyPenalty, (v) =>
-    update101({ penaltiesEnabled: true, discardOkeyPenalty: v }),
+  addStepperField(
+    'Okey atma cezası',
+    c.penaltiesEnabled ? c.discardOkeyPenalty : 0,
+    0,
+    PENALTY_MAX,
+    PENALTY_STEP,
+    (v) => update101({ penaltiesEnabled: true, discardOkeyPenalty: v }),
+    fmtPenalty,
   );
-  addPenaltyStepper('Okey çaldırma cezası', c.okeyStolenPenalty, (v) =>
-    update101({ penaltiesEnabled: true, okeyStolenPenalty: v }),
+  addStepperField(
+    'Okey çaldırma cezası',
+    c.penaltiesEnabled ? c.okeyStolenPenalty : 0,
+    0,
+    PENALTY_MAX,
+    PENALTY_STEP,
+    (v) => update101({ penaltiesEnabled: true, okeyStolenPenalty: v }),
+    fmtPenalty,
   );
 
   rulesBox.appendChild(grid);
