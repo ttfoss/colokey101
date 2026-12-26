@@ -83,14 +83,24 @@ interface AmbiguousLayoffState {
 export function mountOkeyApp(mountTarget: HTMLElement): () => void {
   const stageCtrl: StageController = createFixedStage(mountTarget);
 
+  // Ayrılmış sahne katmanları: bot hamleleri ıstaka DOM'unu ve sürükleme katmanını asla bozmaz
+  const tableLayer = document.createElement('div');
+  tableLayer.className = 'stage-table-layer';
+  const rackLayer = document.createElement('div');
+  rackLayer.className = 'stage-rack-layer';
+  const overlayLayer = document.createElement('div');
+  overlayLayer.className = 'stage-overlay-layer';
+  const dragLayer = document.createElement('div');
+  dragLayer.className = 'stage-drag-layer';
+  let mountedScreenMode: 'none' | 'lobby' | 'game' = 'none';
+
   let prefs: UiPreferences = loadUiPreferences();
   let config: RuleConfig = loadLastRuleConfig();
   let screen: 'lobby' | 'game' = 'lobby';
   let match: ActiveMatch | null = null;
 
-  // Istaka durumu (tur değişiminde bozulmaz; başarısız açış / geri almada eski dizilim korunur)
+  // Istaka durumu (yerel; başkasının hamlesi bozmaz, başarısız açışta/geri bırakmada korunur)
   let rackSlots: RackSlots = createEmptyRackSlots();
-  let rackHistory: RackSlots[] = [];
   let turnStartRackSlots: RackSlots | null = null;
   let selectedTileIds: number[] = [];
 
@@ -113,13 +123,15 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
     pointerId: number;
     fromSlotIndex: number;
     tile: Tile;
+    dragPairTileIds: readonly [number, number] | null;
     startX: number;
     startY: number;
     isDragging: boolean;
     ghostEl: HTMLDivElement | null;
     hoverSlotIndex: number | null;
-    hoverDropZone: 'discard' | 'finish' | null;
+    hoverDropZone: 'discard' | 'finish' | 'return-discard' | null;
     hoverPanelTarget: string | null;
+    hoverPanelPairSeat: SeatIndex | null;
   } | null = null;
 
   const getSeatName = (seat: SeatIndex): string => {
@@ -145,11 +157,6 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
     }
   };
 
-  const pushRackHistory = (): void => {
-    rackHistory.push(cloneRackSlots(rackSlots));
-    if (rackHistory.length > 30) rackHistory.shift();
-  };
-
   const getHumanHand = (): readonly Tile[] => {
     if (!match) return [];
     return match.state.hand.hands[0];
@@ -170,7 +177,6 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
     const hand = getHumanHand();
     if (resetArrangement) {
       rackSlots = createEmptyRackSlots();
-      rackHistory = [];
       turnStartRackSlots = null;
       selectedTileIds = [];
       const half = Math.ceil(hand.length / 2);
@@ -253,17 +259,18 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
       const res = applyOkey101Action(match.state, action);
       if (res.ok) {
         match.state = res.state;
-        // Eğer açılan per paneli açıkken el bittiyse paneli kapat
-        if (
+        const ended =
           match.state.hand.phase === 'hand_over' ||
-          match.state.hand.phase === 'match_over'
-        ) {
+          match.state.hand.phase === 'match_over';
+        if (ended) {
+          cancelActiveDrag();
           meldPanelSeat = null;
           ambiguousLayoff = null;
           activeModal = null;
         }
         checkTurnChime();
-        render();
+        // Başkasının hamlesinde ıstaka DOM'u ve sürükleme katmanı yeniden çizilmez!
+        renderTableAndOverlaysOnly();
         scheduleBotIfNeeded();
       }
     } else {
@@ -273,14 +280,15 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
       const res = applyDuzOkeyAction(match.state, action);
       if (res.ok) {
         match.state = res.state;
-        if (
+        const ended =
           match.state.hand.phase === 'hand_over' ||
-          match.state.hand.phase === 'match_over'
-        ) {
+          match.state.hand.phase === 'match_over';
+        if (ended) {
+          cancelActiveDrag();
           activeModal = null;
         }
         checkTurnChime();
-        render();
+        renderTableAndOverlaysOnly();
         scheduleBotIfNeeded();
       }
     }
@@ -590,68 +598,59 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
     render();
   };
 
-  const canUndo101TurnMoves = (): boolean => {
-    if (!match || match.mode !== 'okey-101') return false;
+  const dispatchReturnLeftDiscard = (tileId: number): void => {
+    if (!match || match.mode !== 'okey-101') return;
     const h = match.state.hand;
-    if (h.currentSeat !== 0 || h.phase !== 'playing') return false;
-    if (h.turnDrawSource === 'discard') return true;
-    if (!h.postDrawSnapshot) return false;
-    return (
-      h.openedThisTurn ||
-      h.hands[0].length !== h.postDrawSnapshot.hands[0].length ||
-      h.tableMelds.length !== h.postDrawSnapshot.tableMelds.length ||
-      h.tablePairs.length !== h.postDrawSnapshot.tablePairs.length
-    );
+    if (h.currentSeat !== 0 || h.phase !== 'playing' || h.turnDrawSource !== 'discard') {
+      showNotice('Desteden çekilen taş geri bırakılamaz.');
+      return;
+    }
+    if (h.mustUseTileId !== null && tileId !== h.mustUseTileId) {
+      showNotice('Yalnızca yandan aldığınız taşı geri bırakabilirsiniz.');
+      return;
+    }
+    const res = applyOkey101Action(match.state, {
+      type: 'cancel_discard_draw',
+      seat: 0,
+    });
+    if (!res.ok) {
+      showNotice(res.error);
+      return;
+    }
+    match.state = res.state;
+    ambiguousLayoff = null;
+    selectedTileIds = [];
+    restoreRackAfterRevert();
+    showNotice('Yandan alınan taş geri bırakıldı, desteden çekildi.');
+    render();
   };
 
-  const handleUndoClick = (): void => {
-    if (match && match.mode === 'okey-101') {
-      const h = match.state.hand;
-      if (h.currentSeat === 0 && h.phase === 'playing') {
-        const hasTableMoves =
-          h.postDrawSnapshot !== null &&
-          (h.openedThisTurn ||
-            h.hands[0].length !== h.postDrawSnapshot.hands[0].length ||
-            h.tableMelds.length !== h.postDrawSnapshot.tableMelds.length ||
-            h.tablePairs.length !== h.postDrawSnapshot.tablePairs.length);
-
-        if (hasTableMoves) {
-          const res = applyOkey101Action(match.state, {
-            type: 'revert_turn',
-            seat: 0,
-          });
-          if (res.ok) {
-            match.state = res.state;
-            ambiguousLayoff = null;
-            selectedTileIds = [];
-            restoreRackAfterRevert();
-            render();
-            return;
-          }
-        } else if (h.turnDrawSource === 'discard') {
-          const res = applyOkey101Action(match.state, {
-            type: 'cancel_discard_draw',
-            seat: 0,
-          });
-          if (res.ok) {
-            match.state = res.state;
-            ambiguousLayoff = null;
-            selectedTileIds = [];
-            restoreRackAfterRevert();
-            showNotice('Yandan alınan taş geri bırakıldı, desteden çekildi.');
-            render();
-            return;
-          }
-        }
-      }
+  const dispatchLayoffPairToPairsPlayer = (
+    targetSeat: SeatIndex,
+    pair: readonly [number, number],
+  ): void => {
+    if (!match || match.mode !== 'okey-101') return;
+    const h = match.state.hand;
+    if (h.currentSeat !== 0 || h.phase !== 'playing') {
+      showNotice('Çift işlemek için sıranızda taş çekmiş olmalısınız.');
+      return;
     }
-
-    const prev = rackHistory.pop();
-    if (prev) {
-      rackSlots = syncRackSlotsWithHand(prev, getHumanHand());
-      selectedTileIds = [];
-      render();
+    captureTurnStartRackIfUnset();
+    const res = applyOkey101Action(match.state, {
+      type: 'layoff_pair_to_pairs_player',
+      seat: 0,
+      targetSeat,
+      pair,
+    });
+    if (!res.ok) {
+      showNotice(res.error);
+      return;
     }
+    match.state = res.state;
+    selectedTileIds = [];
+    ambiguousLayoff = null;
+    syncRackAfterStateChange(false);
+    render();
   };
 
   // --- HISTORY API GERİ TUŞU KORUMASI ---
@@ -684,7 +683,7 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
 
   // --- POINTER EVENTS SÜRÜKLEME (ÖLÇEKLİ SAHNEDE DOĞRU KONUM) ---
   const findSlotIndexAtPoint = (clientX: number, clientY: number): number | null => {
-    const slots = stageCtrl.stage.querySelectorAll<HTMLElement>('.rack-slot');
+    const slots = rackLayer.querySelectorAll<HTMLElement>('.rack-slot');
     for (const slotEl of slots) {
       const rect = slotEl.getBoundingClientRect();
       if (
@@ -704,7 +703,7 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
     clientX: number,
     clientY: number,
   ): string | null => {
-    const items = stageCtrl.stage.querySelectorAll<HTMLElement>('.panel-meld-item');
+    const items = tableLayer.querySelectorAll<HTMLElement>('.panel-meld-item');
     for (const el of items) {
       const rect = el.getBoundingClientRect();
       if (
@@ -719,12 +718,31 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
     return null;
   };
 
+  const findPanelPairAreaSeatAtPoint = (
+    clientX: number,
+    clientY: number,
+  ): SeatIndex | null => {
+    const body = tableLayer.querySelector<HTMLElement>('.meld-panel__body[data-panel-pair-seat]');
+    if (!body) return null;
+    const rect = body.getBoundingClientRect();
+    if (
+      clientX >= rect.left &&
+      clientX <= rect.right &&
+      clientY >= rect.top &&
+      clientY <= rect.bottom
+    ) {
+      const s = Number(body.dataset.panelPairSeat);
+      if (s === 0 || s === 1 || s === 2 || s === 3) return s;
+    }
+    return null;
+  };
+
   const findDropZoneAtPoint = (
     clientX: number,
     clientY: number,
-  ): 'discard' | 'finish' | null => {
-    for (const zoneName of ['finish', 'discard'] as const) {
-      const el = stageCtrl.stage.querySelector<HTMLElement>(
+  ): 'discard' | 'finish' | 'return-discard' | null => {
+    for (const zoneName of ['finish', 'return-discard', 'discard'] as const) {
+      const el = tableLayer.querySelector<HTMLElement>(
         `[data-drop-zone="${zoneName}"]`,
       );
       if (!el) continue;
@@ -743,15 +761,22 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
 
   const clearDragVisuals = (): void => {
     if (dragState?.ghostEl) dragState.ghostEl.remove();
-    stageCtrl.stage
+    dragLayer.innerHTML = '';
+    rackLayer
       .querySelectorAll('.rack-slot--drop-hover')
       .forEach((el) => el.classList.remove('rack-slot--drop-hover'));
-    stageCtrl.stage
+    rackLayer
       .querySelectorAll('.tile--dragging-source')
       .forEach((el) => el.classList.remove('tile--dragging-source'));
-    stageCtrl.stage
+    tableLayer
       .querySelectorAll('.is-hovered')
       .forEach((el) => el.classList.remove('is-hovered'));
+  };
+
+  const cancelActiveDrag = (): void => {
+    if (!dragState) return;
+    dragState = null;
+    clearDragVisuals();
   };
 
   const handleGlobalPointerMove = (e: PointerEvent): void => {
@@ -768,7 +793,7 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
       selectedTileIds = [];
       ambiguousLayoff = null;
 
-      stageCtrl.stage
+      rackLayer
         .querySelector(`.rack-slot[data-slot-index="${dragState.fromSlotIndex}"] .tile`)
         ?.classList.add('tile--dragging-source');
 
@@ -782,7 +807,7 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
           size: 'rack',
         }),
       );
-      stageCtrl.stage.appendChild(ghost);
+      dragLayer.appendChild(ghost);
       dragState.ghostEl = ghost;
     }
 
@@ -792,23 +817,34 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
       dragState.ghostEl.style.top = `${pos.y}px`;
     }
 
+    const panelPairSeat =
+      meldPanelSeat !== null && dragState.dragPairTileIds !== null
+        ? findPanelPairAreaSeatAtPoint(e.clientX, e.clientY)
+        : null;
     const panelTarget =
-      meldPanelSeat !== null ? findPanelTargetAtPoint(e.clientX, e.clientY) : null;
+      meldPanelSeat !== null && panelPairSeat === null
+        ? findPanelTargetAtPoint(e.clientX, e.clientY)
+        : null;
     const slotIdx =
-      panelTarget === null ? findSlotIndexAtPoint(e.clientX, e.clientY) : null;
+      panelTarget === null && panelPairSeat === null
+        ? findSlotIndexAtPoint(e.clientX, e.clientY)
+        : null;
     const dropZone =
-      panelTarget === null && slotIdx === null && meldPanelSeat === null
+      panelTarget === null &&
+      panelPairSeat === null &&
+      slotIdx === null &&
+      meldPanelSeat === null
         ? findDropZoneAtPoint(e.clientX, e.clientY)
         : null;
 
     if (dragState.hoverSlotIndex !== slotIdx) {
       if (dragState.hoverSlotIndex !== null) {
-        stageCtrl.stage
+        rackLayer
           .querySelector(`.rack-slot[data-slot-index="${dragState.hoverSlotIndex}"]`)
           ?.classList.remove('rack-slot--drop-hover');
       }
       if (slotIdx !== null) {
-        stageCtrl.stage
+        rackLayer
           .querySelector(`.rack-slot[data-slot-index="${slotIdx}"]`)
           ?.classList.add('rack-slot--drop-hover');
       }
@@ -817,28 +853,35 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
 
     if (dragState.hoverPanelTarget !== panelTarget) {
       if (dragState.hoverPanelTarget !== null) {
-        stageCtrl.stage
+        tableLayer
           .querySelector(
             `.panel-meld-item[data-panel-target="${dragState.hoverPanelTarget}"]`,
           )
           ?.classList.remove('is-hovered');
       }
       if (panelTarget !== null) {
-        stageCtrl.stage
+        tableLayer
           .querySelector(`.panel-meld-item[data-panel-target="${panelTarget}"]`)
           ?.classList.add('is-hovered');
       }
       dragState.hoverPanelTarget = panelTarget;
     }
 
+    if (dragState.hoverPanelPairSeat !== panelPairSeat) {
+      tableLayer
+        .querySelector('.meld-panel__body[data-panel-pair-seat]')
+        ?.classList.toggle('is-hovered', panelPairSeat !== null);
+      dragState.hoverPanelPairSeat = panelPairSeat;
+    }
+
     if (dragState.hoverDropZone !== dropZone) {
       if (dragState.hoverDropZone !== null) {
-        stageCtrl.stage
+        tableLayer
           .querySelector(`[data-drop-zone="${dragState.hoverDropZone}"]`)
           ?.classList.remove('is-hovered');
       }
       if (dropZone !== null) {
-        stageCtrl.stage
+        tableLayer
           .querySelector(`[data-drop-zone="${dropZone}"]`)
           ?.classList.add('is-hovered');
       }
@@ -865,6 +908,17 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
       return;
     }
 
+    if (
+      finished.hoverPanelPairSeat !== null &&
+      finished.dragPairTileIds !== null
+    ) {
+      dispatchLayoffPairToPairsPlayer(
+        finished.hoverPanelPairSeat,
+        finished.dragPairTileIds,
+      );
+      return;
+    }
+
     if (finished.hoverPanelTarget !== null) {
       dispatchHumanPanelDrop(finished.tile.id, finished.hoverPanelTarget, false);
       return;
@@ -874,13 +928,17 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
       finished.hoverSlotIndex !== null &&
       finished.hoverSlotIndex !== finished.fromSlotIndex
     ) {
-      pushRackHistory();
       rackSlots = moveTileOnRack(
         rackSlots,
         finished.fromSlotIndex,
         finished.hoverSlotIndex,
       );
-      render();
+      renderRackLayer();
+      return;
+    }
+
+    if (finished.hoverDropZone === 'return-discard') {
+      dispatchReturnLeftDiscard(finished.tile.id);
       return;
     }
 
@@ -893,13 +951,17 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
       dispatchHumanDuzFinish(finished.tile.id);
       return;
     }
+  };
 
-    render();
+  const handleGlobalPointerCancel = (e: PointerEvent): void => {
+    if (!dragState || e.pointerId !== dragState.pointerId) return;
+    cancelActiveDrag();
   };
 
   window.addEventListener('pointermove', handleGlobalPointerMove);
   window.addEventListener('pointerup', handleGlobalPointerUp);
-  window.addEventListener('pointercancel', handleGlobalPointerUp);
+  window.addEventListener('pointercancel', handleGlobalPointerCancel);
+  window.addEventListener('blur', cancelActiveDrag);
 
   let noticeEl: HTMLDivElement | null = null;
   const renderNotice = (): void => {
@@ -982,7 +1044,37 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
         }
       });
     } else if (seat === 3) {
-      if (topTile) {
+      const canReturnLeftDiscard =
+        match!.mode === 'okey-101' &&
+        match!.state.hand.currentSeat === 0 &&
+        match!.state.hand.phase === 'playing' &&
+        match!.state.hand.turnDrawSource === 'discard';
+
+      if (canReturnLeftDiscard) {
+        slot.dataset.dropZone = 'return-discard';
+        const selectedMustUse =
+          selectedTileIds.length === 1 &&
+          match!.mode === 'okey-101' &&
+          selectedTileIds[0] === match!.state.hand.mustUseTileId;
+        slot.classList.add('corner-discard--drop');
+        if (topTile && !selectedMustUse) {
+          slot.appendChild(
+            createTileElement({
+              tile: topTile,
+              okeySpec,
+              labelMode: prefs.labelMode,
+              size: 'corner',
+            }),
+          );
+        } else {
+          slot.innerHTML = `<span class="corner-discard__hint">Geri bırak</span>`;
+        }
+        slot.addEventListener('click', () => {
+          if (selectedTileIds.length === 1) {
+            dispatchReturnLeftDiscard(selectedTileIds[0]!);
+          }
+        });
+      } else if (topTile) {
         slot.classList.add('corner-discard--pickup');
         if (isMyDrawPhase) {
           slot.classList.add('corner-discard--drop');
@@ -1171,6 +1263,19 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
     body.className = 'meld-panel__body';
     body.setAttribute('role', 'tabpanel');
 
+    // Çift işleme: çift açmış oyuncunun sekmesinde 2 taş seçip alana dokunarak veya sürükleyerek işlenir
+    if (h.openStatus[activeSeat] === 'pairs') {
+      body.dataset.panelPairSeat = String(activeSeat);
+      body.addEventListener('click', () => {
+        if (selectedTileIds.length === 2) {
+          dispatchLayoffPairToPairsPlayer(activeSeat, [
+            selectedTileIds[0]!,
+            selectedTileIds[1]!,
+          ]);
+        }
+      });
+    }
+
     const seatMelds: TableMeld[] = h.tableMelds.filter(
       (m) => m.ownerSeat === activeSeat,
     );
@@ -1287,9 +1392,19 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
             }),
           );
         }
-        item.addEventListener('click', () => {
+        item.addEventListener('click', (e) => {
           if (selectedTileIds.length === 1) {
+            e.stopPropagation();
             dispatchHumanPanelDrop(selectedTileIds[0]!, `pair-${pair.id}`, true);
+          } else if (
+            selectedTileIds.length === 2 &&
+            h.openStatus[activeSeat] === 'pairs'
+          ) {
+            e.stopPropagation();
+            dispatchLayoffPairToPairsPlayer(activeSeat, [
+              selectedTileIds[0]!,
+              selectedTileIds[1]!,
+            ]);
           }
         });
         meldsWrap.appendChild(item);
@@ -1458,21 +1573,11 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
     dizBtn.disabled = selectedTileIds.length < 2;
     dizBtn.addEventListener('click', () => {
       if (selectedTileIds.length < 2) return;
-      pushRackHistory();
       rackSlots = groupTilesBySelectionOrder(rackSlots, selectedTileIds);
       selectedTileIds = [];
       render();
     });
     leftControls.appendChild(dizBtn);
-
-    if (canUndo101TurnMoves() || rackHistory.length > 0) {
-      const undoBtn = document.createElement('button');
-      undoBtn.type = 'button';
-      undoBtn.className = 'btn';
-      undoBtn.textContent = 'Geri al';
-      undoBtn.addEventListener('click', handleUndoClick);
-      leftControls.appendChild(undoBtn);
-    }
 
     // Düz Okey: ilk hamleden önce gösterge eşimiz varsa "Gösterge göster"
     if (
@@ -1608,10 +1713,17 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
             tileEl.addEventListener('pointerdown', (e) => {
               if (e.button !== 0 && e.pointerType === 'mouse') return;
               e.preventDefault();
+              const dragPairTileIds: readonly [number, number] | null =
+                meldPanelSeat !== null &&
+                selectedTileIds.length === 2 &&
+                selectedTileIds.includes(tile.id)
+                  ? [selectedTileIds[0]!, selectedTileIds[1]!]
+                  : null;
               dragState = {
                 pointerId: e.pointerId,
                 fromSlotIndex: slotIndex,
                 tile,
+                dragPairTileIds,
                 startX: e.clientX,
                 startY: e.clientY,
                 isDragging: false,
@@ -1619,6 +1731,7 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
                 hoverSlotIndex: slotIndex,
                 hoverDropZone: null,
                 hoverPanelTarget: null,
+                hoverPanelPairSeat: null,
               };
             });
             slotEl.appendChild(tileEl);
@@ -1626,10 +1739,9 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
         } else {
           slotEl.addEventListener('click', () => {
             if (singleSelectedSlotIdx !== -1) {
-              pushRackHistory();
               rackSlots = moveTileOnRack(rackSlots, singleSelectedSlotIdx, slotIndex);
               selectedTileIds = [];
-              render();
+              renderRackLayer();
             }
           });
         }
@@ -2274,10 +2386,91 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
   };
   stageCtrl.stage.addEventListener('click', handleStageClick);
 
-  const render = (): void => {
-    stageCtrl.stage.innerHTML = '';
+  const ensureOverlayNotice = (): void => {
+    noticeEl = document.createElement('div');
+    noticeEl.className = 'notice-banner';
+    noticeEl.setAttribute('role', 'status');
+    renderNotice();
+    overlayLayer.appendChild(noticeEl);
+  };
 
+  const renderOverlayLayer = (): void => {
+    overlayLayer.innerHTML = '';
+    ensureOverlayNotice();
+
+    const endOverlay = renderHandOrMatchOverModal();
+    if (endOverlay) {
+      overlayLayer.appendChild(endOverlay);
+    }
+
+    const modal = renderActiveModal();
+    if (modal) {
+      overlayLayer.appendChild(modal);
+    }
+  };
+
+  const renderTableLayer = (): void => {
+    tableLayer.innerHTML = '';
+    if (screen === 'game' && match) {
+      tableLayer.appendChild(renderTableFelt());
+    }
+  };
+
+  const renderRackLayer = (): void => {
+    rackLayer.innerHTML = '';
+    if (screen === 'game' && match) {
+      rackLayer.appendChild(renderRack());
+    }
+  };
+
+  /**
+   * Başkası hamle yaptığında ıstaka DOM'unu yeniden çizmeden yalnızca
+   * sıra çerçevesi ve isim etiketini yerinde günceller (sürükleme kesilmez!).
+   */
+  const updateRackTurnIndicatorInPlace = (): void => {
+    if (!match) return;
+    const h = match.state.hand;
+    const isMyTurn =
+      h.phase !== 'hand_over' &&
+      h.phase !== 'match_over' &&
+      h.currentSeat === 0;
+    const isStarter = h.startingSeat === 0;
+
+    const board = rackLayer.querySelector('.rack-board');
+    if (board) {
+      board.classList.toggle('rack-board--my-turn', isMyTurn);
+    }
+    const selfTag = rackLayer.querySelector('.self-rack-tag');
+    if (selfTag) {
+      selfTag.classList.toggle('self-rack-tag--active', isMyTurn);
+      selfTag.innerHTML = `
+        ${isMyTurn ? '<span class="self-rack-tag__arrow">▶</span>' : ''}
+        <span>${getSeatName(0)}</span>
+        <span class="self-rack-tag__count">${h.hands[0].length}</span>
+        ${isStarter ? `<span class="self-rack-tag__dice" title="Eli başlatan">${DICE_SVG}</span>` : ''}
+      `;
+    }
+  };
+
+  const renderTableAndOverlaysOnly = (): void => {
+    if (screen !== 'game' || !match) {
+      render();
+      return;
+    }
+    if (mountedScreenMode !== 'game') {
+      render();
+      return;
+    }
+    renderTableLayer();
+    updateRackTurnIndicatorInPlace();
+    renderOverlayLayer();
+  };
+
+  const render = (): void => {
     if (screen === 'lobby' || !match) {
+      cancelActiveDrag();
+      mountedScreenMode = 'lobby';
+      stageCtrl.stage.innerHTML = '';
       stageCtrl.stage.appendChild(
         renderLobbyView({
           config,
@@ -2307,26 +2500,23 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
           onStartGame: startNewMatch,
         }),
       );
-    } else {
-      stageCtrl.stage.appendChild(renderTableFelt());
-      stageCtrl.stage.appendChild(renderRack());
+      stageCtrl.stage.appendChild(overlayLayer);
+      renderOverlayLayer();
+      return;
     }
 
-    noticeEl = document.createElement('div');
-    noticeEl.className = 'notice-banner';
-    noticeEl.setAttribute('role', 'status');
-    renderNotice();
-    stageCtrl.stage.appendChild(noticeEl);
-
-    const endOverlay = renderHandOrMatchOverModal();
-    if (endOverlay) {
-      stageCtrl.stage.appendChild(endOverlay);
+    if (mountedScreenMode !== 'game') {
+      mountedScreenMode = 'game';
+      stageCtrl.stage.innerHTML = '';
+      stageCtrl.stage.appendChild(tableLayer);
+      stageCtrl.stage.appendChild(rackLayer);
+      stageCtrl.stage.appendChild(overlayLayer);
+      stageCtrl.stage.appendChild(dragLayer);
     }
 
-    const modal = renderActiveModal();
-    if (modal) {
-      stageCtrl.stage.appendChild(modal);
-    }
+    renderTableLayer();
+    renderRackLayer();
+    renderOverlayLayer();
   };
 
   const urlParams = new URLSearchParams(window.location.search);
@@ -2342,9 +2532,11 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
 
   return () => {
     clearBotTimer();
+    cancelActiveDrag();
     window.removeEventListener('pointermove', handleGlobalPointerMove);
     window.removeEventListener('pointerup', handleGlobalPointerUp);
-    window.removeEventListener('pointercancel', handleGlobalPointerUp);
+    window.removeEventListener('pointercancel', handleGlobalPointerCancel);
+    window.removeEventListener('blur', cancelActiveDrag);
     stageCtrl.stage.removeEventListener('click', handleStageClick);
     if (noticeTimer !== null) window.clearTimeout(noticeTimer);
     backGuard.destroy();

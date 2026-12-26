@@ -51,6 +51,8 @@ export interface Okey101TurnSnapshot {
   ];
   readonly tableMelds: readonly TableMeld[];
   readonly tablePairs: readonly TablePair[];
+  readonly tilePlacedBySeat: Readonly<Record<number, SeatIndex>>;
+  readonly penalties: readonly HandPenaltyRecord[];
   readonly nextTableId: number;
   readonly openStatus: readonly [
     PlayerOpenStatus,
@@ -91,10 +93,12 @@ export interface Okey101HandState {
   ];
   readonly tableMelds: readonly TableMeld[];
   readonly tablePairs: readonly TablePair[];
+  readonly tilePlacedBySeat: Readonly<Record<number, SeatIndex>>;
   readonly nextTableId: number;
   readonly highestMeldOpen: number | null;
   readonly highestPairOpen: number | null;
   readonly turnDrawSource: TurnDrawSource | null;
+  readonly cancelledDiscardThisTurn: boolean;
   readonly mustUseTileId: number | null;
   readonly usedDiscardTile: boolean;
   readonly openedThisTurn: boolean;
@@ -155,6 +159,12 @@ export type Okey101Action =
       readonly meldId: number;
       readonly tileIds: readonly number[];
       readonly position?: 'start' | 'end';
+    }
+  | {
+      readonly type: 'layoff_pair_to_pairs_player';
+      readonly seat: SeatIndex;
+      readonly targetSeat: SeatIndex;
+      readonly pair: readonly [number, number];
     }
   | {
       readonly type: 'take_okey_from_meld';

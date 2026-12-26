@@ -28,7 +28,7 @@ export type FinishKind =
 export interface HandPenaltyRecord {
   readonly seat: SeatIndex;
   readonly playerId: string;
-  readonly kind: 'discard_okey' | 'discard_islek';
+  readonly kind: 'discard_okey' | 'discard_islek' | 'okey_stolen';
   readonly points: number;
 }
 

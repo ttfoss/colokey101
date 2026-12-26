@@ -1525,6 +1525,73 @@ body {
   accent-color: #5ba4f5;
 }
 
+.penalty-stepper {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  height: 36px;
+  padding: 2px 4px;
+  border-radius: 7px;
+  border: 1.5px solid rgba(244, 236, 220, 0.32);
+  background: #13212d;
+}
+
+.penalty-stepper__btn {
+  width: 32px;
+  height: 28px;
+  padding: 0;
+  font-size: 17px;
+  line-height: 1;
+}
+
+.penalty-stepper__val {
+  flex: 1;
+  text-align: center;
+  font-size: 14px;
+  font-weight: 800;
+  color: #f4ecdc;
+}
+
+/* --- AYRILMIŞ SAHNE KATMANLARI (BOT HAMLESİNDE ISTAKA & SÜRÜKLEME BOZULMAZ) --- */
+.stage-table-layer {
+  width: 1280px;
+  height: 490px;
+  flex: 0 0 490px;
+  position: relative;
+}
+
+.stage-rack-layer {
+  width: 1280px;
+  height: 230px;
+  flex: 0 0 230px;
+  position: relative;
+}
+
+.stage-overlay-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 500;
+}
+
+.stage-overlay-layer > * {
+  pointer-events: auto;
+}
+
+.stage-drag-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 900;
+}
+
+.meld-panel__body.is-hovered {
+  outline: 2.5px dashed #ffffff;
+  outline-offset: -4px;
+  background: rgba(91, 164, 245, 0.16);
+}
+
 .preset-list {
   display: flex;
   flex-direction: column;

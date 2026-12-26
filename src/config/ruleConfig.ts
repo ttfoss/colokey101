@@ -13,12 +13,16 @@ export interface DuzOkeyRuleConfig {
   readonly pairsCountToWin: number;
 }
 
+export const PENALTY_STEP = 101;
+export const PENALTY_MAX = 1010;
+
 export interface Okey101RuleConfig {
   readonly totalHands: number;
   readonly paired: boolean;
   readonly katlamali: boolean;
   readonly penaltiesEnabled: boolean;
   readonly allowWrap12131: boolean;
+  readonly pairLayoffEnabled: boolean;
   readonly handSize: number;
   readonly minOpenPoints: number;
   readonly minOpenPairs: number;
@@ -27,6 +31,7 @@ export interface Okey101RuleConfig {
   readonly remainingOkeyScore: number;
   readonly discardOkeyPenalty: number;
   readonly discardIslekPenalty: number;
+  readonly okeyStolenPenalty: number;
   readonly pairOpenMultiplier: number;
   readonly pairWinMultiplier: number;
   readonly okeyWinMultiplier: number;
@@ -63,7 +68,8 @@ export const STANDARD_OKEY_101_CONFIG: Readonly<Okey101RuleConfig> =
     paired: false,
     katlamali: true,
     penaltiesEnabled: true,
-    allowWrap12131: false,
+    allowWrap12131: true,
+    pairLayoffEnabled: true,
     handSize: 21,
     minOpenPoints: 101,
     minOpenPairs: 5,
@@ -72,6 +78,7 @@ export const STANDARD_OKEY_101_CONFIG: Readonly<Okey101RuleConfig> =
     remainingOkeyScore: 101,
     discardOkeyPenalty: 101,
     discardIslekPenalty: 101,
+    okeyStolenPenalty: 101,
     pairOpenMultiplier: 2,
     pairWinMultiplier: 2,
     okeyWinMultiplier: 2,
@@ -93,10 +100,11 @@ export function createStandardRuleConfig(
 }
 
 /**
- * Karar #23 & #24:
- * Düz Okey'de tüm Düz Okey alanları standarda eşit olmalıdır.
- * 101'de eşli oyun (paired: true/false) dışındaki tüm alanlar standarda eşitse
- * maç yine standart (sıralamaya dahil) sayılır.
+ * Karar #23, #24 ve Madde 6:
+ * - Düz Okey'de tüm Düz Okey alanları standarda eşit olmalıdır.
+ * - 101'de eşli oyun (paired) ve ceza ayarları (penaltiesEnabled, discardOkeyPenalty,
+ *   discardIslekPenalty, okeyStolenPenalty) sıralama dışı sayılmaz.
+ * - Diğer kurallardan herhangi biri standarttan farklıysa maç sıralama dışı olur.
  */
 export function isStandardRuleConfig(config: RuleConfig): boolean {
   if (config.mode === 'duz-okey') {
@@ -121,16 +129,14 @@ export function isStandardRuleConfig(config: RuleConfig): boolean {
   return (
     a.totalHands === b.totalHands &&
     a.katlamali === b.katlamali &&
-    a.penaltiesEnabled === b.penaltiesEnabled &&
     a.allowWrap12131 === b.allowWrap12131 &&
+    a.pairLayoffEnabled === b.pairLayoffEnabled &&
     a.handSize === b.handSize &&
     a.minOpenPoints === b.minOpenPoints &&
     a.minOpenPairs === b.minOpenPairs &&
     a.winScore === b.winScore &&
     a.unopenedScore === b.unopenedScore &&
     a.remainingOkeyScore === b.remainingOkeyScore &&
-    a.discardOkeyPenalty === b.discardOkeyPenalty &&
-    a.discardIslekPenalty === b.discardIslekPenalty &&
     a.pairOpenMultiplier === b.pairOpenMultiplier &&
     a.pairWinMultiplier === b.pairWinMultiplier &&
     a.okeyWinMultiplier === b.okeyWinMultiplier &&

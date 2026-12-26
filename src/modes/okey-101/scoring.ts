@@ -371,11 +371,14 @@ export function buildOkey101HandBreakdown(
     }
 
     for (const pen of seatPenalties) {
+      const penLabel =
+        pen.kind === 'discard_okey'
+          ? 'Ceza: Okey attı'
+          : pen.kind === 'okey_stolen'
+            ? 'Ceza: Okey çaldırdı'
+            : 'Ceza: İşlek taş attı';
       lines.push({
-        label:
-          pen.kind === 'discard_okey'
-            ? 'Ceza: Okey attı (sabit)'
-            : 'Ceza: İşlek taş attı (sabit)',
+        label: penLabel,
         amount: fmtSigned(pen.points),
       });
     }

@@ -1,6 +1,8 @@
 import {
   DuzOkeyRuleConfig,
   Okey101RuleConfig,
+  PENALTY_MAX,
+  PENALTY_STEP,
   RuleConfig,
   createStandardRuleConfig,
   isStandardRuleConfig,
@@ -203,12 +205,6 @@ export function renderSettingsModal(
     addNumberField('Elde kalan okey puanı', c.remainingOkeyScore, 0, 500, (v) =>
       update101({ remainingOkeyScore: v }),
     );
-    addNumberField('Okey atma cezası', c.discardOkeyPenalty, 0, 500, (v) =>
-      update101({ discardOkeyPenalty: v }),
-    );
-    addNumberField('İşlek taş cezası', c.discardIslekPenalty, 0, 500, (v) =>
-      update101({ discardIslekPenalty: v }),
-    );
     addNumberField('Çift açan çarpanı', c.pairOpenMultiplier, 1, 8, (v) =>
       update101({ pairOpenMultiplier: v }),
     );
@@ -227,11 +223,68 @@ export function renderSettingsModal(
     addToggleField('Katlamalı baraj', c.katlamali, (v) =>
       update101({ katlamali: v }),
     );
-    addToggleField('Cezalar açık (+101)', c.penaltiesEnabled, (v) =>
-      update101({ penaltiesEnabled: v }),
-    );
     addToggleField('12-13-1 serisi açık', c.allowWrap12131, (v) =>
       update101({ allowWrap12131: v }),
+    );
+    addToggleField('Çift işleme açık', c.pairLayoffEnabled, (v) =>
+      update101({ pairLayoffEnabled: v }),
+    );
+
+    // Madde 4: Ceza ayarları yalnızca "-" ve "+" düğmeleriyle 101'er artar/azalır (Kapalı, 101 .. 1010)
+    const addPenaltyStepper = (
+      labelText: string,
+      currentValue: number,
+      onStep: (next: number) => void,
+    ) => {
+      const effectiveVal = c.penaltiesEnabled ? currentValue : 0;
+      const box = document.createElement('div');
+      box.className = 'settings-field settings-field--stepper';
+      const lbl = document.createElement('span');
+      lbl.textContent = labelText;
+
+      const ctrl = document.createElement('div');
+      ctrl.className = 'penalty-stepper';
+
+      const minusBtn = document.createElement('button');
+      minusBtn.type = 'button';
+      minusBtn.className = 'btn btn--sm penalty-stepper__btn';
+      minusBtn.textContent = '−';
+      minusBtn.disabled = locked || effectiveVal <= 0;
+      minusBtn.addEventListener('click', () => {
+        const nextVal = Math.max(0, effectiveVal - PENALTY_STEP);
+        onStep(nextVal);
+      });
+
+      const valEl = document.createElement('span');
+      valEl.className = 'penalty-stepper__val';
+      valEl.textContent = effectiveVal === 0 ? 'Kapalı' : String(effectiveVal);
+
+      const plusBtn = document.createElement('button');
+      plusBtn.type = 'button';
+      plusBtn.className = 'btn btn--sm penalty-stepper__btn';
+      plusBtn.textContent = '+';
+      plusBtn.disabled = locked || effectiveVal >= PENALTY_MAX;
+      plusBtn.addEventListener('click', () => {
+        const nextVal = Math.min(PENALTY_MAX, effectiveVal + PENALTY_STEP);
+        onStep(nextVal);
+      });
+
+      ctrl.appendChild(minusBtn);
+      ctrl.appendChild(valEl);
+      ctrl.appendChild(plusBtn);
+      box.appendChild(lbl);
+      box.appendChild(ctrl);
+      grid.appendChild(box);
+    };
+
+    addPenaltyStepper('İşlek taş atma cezası', c.discardIslekPenalty, (v) =>
+      update101({ penaltiesEnabled: true, discardIslekPenalty: v }),
+    );
+    addPenaltyStepper('Okey atma cezası', c.discardOkeyPenalty, (v) =>
+      update101({ penaltiesEnabled: true, discardOkeyPenalty: v }),
+    );
+    addPenaltyStepper('Okey çaldırma cezası', c.okeyStolenPenalty, (v) =>
+      update101({ penaltiesEnabled: true, okeyStolenPenalty: v }),
     );
   } else {
     const updateDuz = (patch: Partial<DuzOkeyRuleConfig>) => {

@@ -17,6 +17,7 @@ import {
 import {
   calculateOkey101HandScores,
   determineOkey101FinishKind,
+  partnerSeat,
 } from './scoring';
 import {
   isTileIslekOnTable,
@@ -64,6 +65,8 @@ function takeSnapshot(hand: Okey101HandState): Okey101TurnSnapshot {
       ...p,
       tiles: [p.tiles[0], p.tiles[1]],
     })),
+    tilePlacedBySeat: { ...hand.tilePlacedBySeat },
+    penalties: [...hand.penalties],
     nextTableId: hand.nextTableId,
     openStatus: [
       hand.openStatus[0],
@@ -102,6 +105,8 @@ function restoreFromSnapshot(
       ...p,
       tiles: [p.tiles[0], p.tiles[1]],
     })),
+    tilePlacedBySeat: { ...snap.tilePlacedBySeat },
+    penalties: [...snap.penalties],
     nextTableId: snap.nextTableId,
     openStatus: [
       snap.openStatus[0],
@@ -183,10 +188,12 @@ function dealHand(
     openStatus: ['none', 'none', 'none', 'none'],
     tableMelds: [],
     tablePairs: [],
+    tilePlacedBySeat: {},
     nextTableId: 1,
     highestMeldOpen: null,
     highestPairOpen: null,
     turnDrawSource: 'initial',
+    cancelledDiscardThisTurn: false,
     mustUseTileId: null,
     usedDiscardTile: false,
     openedThisTurn: false,
@@ -529,6 +536,13 @@ export function applyOkey101Action(
     if (hand.phase !== 'waiting_draw') {
       return { ok: false, error: 'Şu an taş çekme aşamasında değil.', state };
     }
+    if (hand.cancelledDiscardThisTurn) {
+      return {
+        ok: false,
+        error: 'Geri bıraktığınız taşı aynı tur yeniden alamazsınız.',
+        state,
+      };
+    }
     const leftSeat = prevSeat(seat);
     const leftPile = hand.discardPiles[leftSeat];
     if (leftPile.length === 0) {
@@ -622,6 +636,7 @@ export function applyOkey101Action(
       hands: newHands,
       phase: 'playing',
       turnDrawSource: 'deck',
+      cancelledDiscardThisTurn: true,
       mustUseTileId: null,
       usedDiscardTile: false,
       preDiscardDrawSnapshot: null,
@@ -702,6 +717,11 @@ export function applyOkey101Action(
       i === seat ? 'melds' : s,
     ) as unknown as Okey101HandState['openStatus'];
 
+    const nextPlacedBySeat: Record<number, SeatIndex> = {
+      ...hand.tilePlacedBySeat,
+    };
+    for (const id of flatIds) nextPlacedBySeat[id] = seat;
+
     return {
       ok: true,
       state: {
@@ -711,6 +731,7 @@ export function applyOkey101Action(
           hands: newHands,
           openStatus: newOpenStatus,
           tableMelds: [...hand.tableMelds, ...newMelds],
+          tilePlacedBySeat: nextPlacedBySeat,
           nextTableId: nextId,
           openedThisTurn: true,
           turnOwnMeldsCount: hand.turnOwnMeldsCount + newMelds.length,
@@ -783,6 +804,11 @@ export function applyOkey101Action(
       i === seat ? 'pairs' : s,
     ) as unknown as Okey101HandState['openStatus'];
 
+    const nextPlacedBySeat: Record<number, SeatIndex> = {
+      ...hand.tilePlacedBySeat,
+    };
+    for (const id of flatIds) nextPlacedBySeat[id] = seat;
+
     return {
       ok: true,
       state: {
@@ -792,6 +818,7 @@ export function applyOkey101Action(
           hands: newHands,
           openStatus: newOpenStatus,
           tablePairs: [...hand.tablePairs, ...newPairs],
+          tilePlacedBySeat: nextPlacedBySeat,
           nextTableId: nextId,
           openedThisTurn: true,
           turnOwnMeldsCount: hand.turnOwnMeldsCount + newPairs.length,
@@ -863,6 +890,11 @@ export function applyOkey101Action(
       ? updatedTurnPoints >= getRequiredMeldOpenPoints(hand, config)
       : hand.openingMeetsThreshold;
 
+    const nextPlacedBySeat: Record<number, SeatIndex> = {
+      ...hand.tilePlacedBySeat,
+    };
+    for (const id of action.tileIds) nextPlacedBySeat[id] = seat;
+
     return {
       ok: true,
       state: {
@@ -871,6 +903,7 @@ export function applyOkey101Action(
           ...hand,
           hands: newHands,
           tableMelds: [...hand.tableMelds, newMeld],
+          tilePlacedBySeat: nextPlacedBySeat,
           nextTableId: hand.nextTableId + 1,
           turnOwnMeldsCount: hand.openedThisTurn
             ? hand.turnOwnMeldsCount + 1
@@ -953,6 +986,11 @@ export function applyOkey101Action(
       ? updatedTurnPairs >= getRequiredPairOpenCount(hand, config)
       : hand.openingMeetsThreshold;
 
+    const nextPlacedBySeat: Record<number, SeatIndex> = {
+      ...hand.tilePlacedBySeat,
+    };
+    for (const id of flatIds) nextPlacedBySeat[id] = seat;
+
     return {
       ok: true,
       state: {
@@ -961,6 +999,7 @@ export function applyOkey101Action(
           ...hand,
           hands: newHands,
           tablePairs: [...hand.tablePairs, ...newPairs],
+          tilePlacedBySeat: nextPlacedBySeat,
           nextTableId: nextId,
           turnOwnMeldsCount: hand.openedThisTurn
             ? hand.turnOwnMeldsCount + newPairs.length
@@ -1025,6 +1064,11 @@ export function applyOkey101Action(
       hand.usedDiscardTile ||
       (hand.mustUseTileId !== null && resolvedHand.idSet.has(hand.mustUseTileId));
 
+    const nextPlacedBySeat: Record<number, SeatIndex> = {
+      ...hand.tilePlacedBySeat,
+    };
+    for (const id of action.tileIds) nextPlacedBySeat[id] = seat;
+
     return {
       ok: true,
       state: {
@@ -1033,6 +1077,91 @@ export function applyOkey101Action(
           ...hand,
           hands: newHands,
           tableMelds: updatedTableMelds,
+          tilePlacedBySeat: nextPlacedBySeat,
+          usedDiscardTile,
+        },
+      },
+    };
+  }
+
+  // --- LAYOFF PAIR TO PAIRS-OPENER'S AREA (Çift işleme) ---
+  if (action.type === 'layoff_pair_to_pairs_player') {
+    if (!config.okey101.pairLayoffEnabled) {
+      return {
+        ok: false,
+        error: 'Çift işleme bu masada kapalı.',
+        state,
+      };
+    }
+    if (hand.openStatus[seat] !== 'melds') {
+      return {
+        ok: false,
+        error: 'Çift işlemek için seri/grupla açmış olmalısınız.',
+        state,
+      };
+    }
+    if (hand.openStatus[action.targetSeat] !== 'pairs') {
+      return {
+        ok: false,
+        error: 'Yalnızca çift açmış bir oyuncunun alanına çift işlenebilir.',
+        state,
+      };
+    }
+
+    const [idA, idB] = action.pair;
+    const resolvedHand = resolveTilesFromHand(hand.hands[seat], [idA, idB]);
+    if (!resolvedHand.ok) {
+      return { ok: false, error: resolvedHand.error, state };
+    }
+
+    // Karar #16b: 0 taşla bitiş geçersiz.
+    if (resolvedHand.remaining.length < 1) {
+      return {
+        ok: false,
+        error:
+          'Bitmek için elde atılacak en az 1 taş kalmalıdır (0 taşla bitiş geçersiz).',
+        state,
+      };
+    }
+
+    const tileA = resolvedHand.tiles[0]!;
+    const tileB = resolvedHand.tiles[1]!;
+    if (!validatePair(tileA, tileB, hand.okeySpec)) {
+      return {
+        ok: false,
+        error: 'Seçilen taşlar geçerli bir çift oluşturmuyor.',
+        state,
+      };
+    }
+
+    const newPair: TablePair = {
+      id: hand.nextTableId,
+      ownerSeat: action.targetSeat,
+      tiles: [tileA, tileB],
+    };
+    const newHands = hand.hands.map((h, i) =>
+      i === seat ? resolvedHand.remaining : h,
+    ) as unknown as Okey101HandState['hands'];
+    const usedDiscardTile =
+      hand.usedDiscardTile ||
+      (hand.mustUseTileId !== null && resolvedHand.idSet.has(hand.mustUseTileId));
+
+    const nextPlacedBySeat: Record<number, SeatIndex> = {
+      ...hand.tilePlacedBySeat,
+      [tileA.id]: seat,
+      [tileB.id]: seat,
+    };
+
+    return {
+      ok: true,
+      state: {
+        ...state,
+        hand: {
+          ...hand,
+          hands: newHands,
+          tablePairs: [...hand.tablePairs, newPair],
+          tilePlacedBySeat: nextPlacedBySeat,
+          nextTableId: hand.nextTableId + 1,
           usedDiscardTile,
         },
       },
@@ -1084,6 +1213,31 @@ export function applyOkey101Action(
       hand.usedDiscardTile ||
       (hand.mustUseTileId !== null && tile.id === hand.mustUseTileId);
 
+    const placerSeat: SeatIndex =
+      hand.tilePlacedBySeat[takeResult.takenOkey.id] ?? targetMeld.ownerSeat;
+    const isSelfOrPartner =
+      placerSeat === seat ||
+      (config.okey101.paired && partnerSeat(placerSeat) === seat);
+    const nextPenalties: HandPenaltyRecord[] = [...hand.penalties];
+    if (
+      !isSelfOrPartner &&
+      config.okey101.penaltiesEnabled &&
+      config.okey101.okeyStolenPenalty > 0
+    ) {
+      nextPenalties.push({
+        seat: placerSeat,
+        playerId: state.seatPlayerIds[placerSeat],
+        kind: 'okey_stolen',
+        points: config.okey101.okeyStolenPenalty,
+      });
+    }
+
+    const nextPlacedBySeat: Record<number, SeatIndex> = {
+      ...hand.tilePlacedBySeat,
+    };
+    delete nextPlacedBySeat[takeResult.takenOkey.id];
+    nextPlacedBySeat[tile.id] = seat;
+
     return {
       ok: true,
       state: {
@@ -1092,6 +1246,8 @@ export function applyOkey101Action(
           ...hand,
           hands: newHands,
           tableMelds: updatedTableMelds,
+          tilePlacedBySeat: nextPlacedBySeat,
+          penalties: nextPenalties,
           usedDiscardTile,
         },
       },
@@ -1138,6 +1294,31 @@ export function applyOkey101Action(
       hand.usedDiscardTile ||
       (hand.mustUseTileId !== null && tile.id === hand.mustUseTileId);
 
+    const placerSeat: SeatIndex =
+      hand.tilePlacedBySeat[takeResult.takenOkey.id] ?? targetPair.ownerSeat;
+    const isSelfOrPartner =
+      placerSeat === seat ||
+      (config.okey101.paired && partnerSeat(placerSeat) === seat);
+    const nextPenalties: HandPenaltyRecord[] = [...hand.penalties];
+    if (
+      !isSelfOrPartner &&
+      config.okey101.penaltiesEnabled &&
+      config.okey101.okeyStolenPenalty > 0
+    ) {
+      nextPenalties.push({
+        seat: placerSeat,
+        playerId: state.seatPlayerIds[placerSeat],
+        kind: 'okey_stolen',
+        points: config.okey101.okeyStolenPenalty,
+      });
+    }
+
+    const nextPlacedBySeat: Record<number, SeatIndex> = {
+      ...hand.tilePlacedBySeat,
+    };
+    delete nextPlacedBySeat[takeResult.takenOkey.id];
+    nextPlacedBySeat[tile.id] = seat;
+
     return {
       ok: true,
       state: {
@@ -1146,6 +1327,8 @@ export function applyOkey101Action(
           ...hand,
           hands: newHands,
           tablePairs: updatedTablePairs,
+          tilePlacedBySeat: nextPlacedBySeat,
+          penalties: nextPenalties,
           usedDiscardTile,
         },
       },
@@ -1219,17 +1402,20 @@ export function applyOkey101Action(
       }
     }
 
-    // Karar #10: Okey veya işlek taş atma cezası (sabit +101, otomatik, çifte ceza yok)
+    // Karar #10: Okey veya işlek taş atma cezası (ayardaki tutar aynen eklenir, çifte ceza yok)
     const newPenalties: HandPenaltyRecord[] = [...hand.penalties];
     if (config.okey101.penaltiesEnabled) {
       if (isRealOkey(tile, hand.okeySpec)) {
-        newPenalties.push({
-          seat,
-          playerId: state.seatPlayerIds[seat],
-          kind: 'discard_okey',
-          points: config.okey101.discardOkeyPenalty,
-        });
+        if (config.okey101.discardOkeyPenalty > 0) {
+          newPenalties.push({
+            seat,
+            playerId: state.seatPlayerIds[seat],
+            kind: 'discard_okey',
+            points: config.okey101.discardOkeyPenalty,
+          });
+        }
       } else if (
+        config.okey101.discardIslekPenalty > 0 &&
         isTileIslekOnTable(
           tile,
           hand.tableMelds,
@@ -1285,6 +1471,7 @@ export function applyOkey101Action(
           currentSeat: nextSeat(seat),
           phase: 'waiting_draw',
           turnDrawSource: null,
+          cancelledDiscardThisTurn: false,
           mustUseTileId: null,
           usedDiscardTile: false,
           openedThisTurn: false,

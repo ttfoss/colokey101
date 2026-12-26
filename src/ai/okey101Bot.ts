@@ -35,6 +35,12 @@ export interface Okey101BotView {
   readonly okeySpec: OkeySpec;
   readonly drawPileCount: number;
   readonly leftDiscardTop: Tile | null;
+  readonly openStatus: readonly [
+    PlayerOpenStatus,
+    PlayerOpenStatus,
+    PlayerOpenStatus,
+    PlayerOpenStatus,
+  ];
   readonly myOpenStatus: PlayerOpenStatus;
   readonly tableMelds: readonly TableMeld[];
   readonly tablePairs: readonly TablePair[];
@@ -62,6 +68,7 @@ export function extractOkey101BotView(
     okeySpec: state.hand.okeySpec,
     drawPileCount: state.hand.drawPile.length,
     leftDiscardTop: leftPile.length > 0 ? leftPile[leftPile.length - 1]! : null,
+    openStatus: state.hand.openStatus,
     myOpenStatus: state.hand.openStatus[seat],
     tableMelds: state.hand.tableMelds,
     tablePairs: state.hand.tablePairs,
@@ -479,6 +486,7 @@ export function chooseOkey101BotAction(view: Okey101BotView): Okey101Action {
     okeySpec,
     drawPileCount,
     leftDiscardTop,
+    openStatus,
     myOpenStatus,
     tableMelds,
     tablePairs,
@@ -534,6 +542,22 @@ export function chooseOkey101BotAction(view: Okey101BotView): Okey101Action {
           );
           if (extra && extra.melds.length > 0) {
             return { type: 'draw_from_discard', seat };
+          }
+          // Çift işleme açıksa ve çift açmış biri varsa, yandan alınan taşla çift yapıp işleyebiliriz
+          const pairsOpenerSeat = openStatus.findIndex((s) => s === 'pairs');
+          if (
+            config.okey101.pairLayoffEnabled &&
+            pairsOpenerSeat !== -1 &&
+            combined.length >= 3
+          ) {
+            const pairWithDiscard = findBestPairs(
+              combined,
+              okeySpec,
+              leftDiscardTop.id,
+            );
+            if (pairWithDiscard.length > 0) {
+              return { type: 'draw_from_discard', seat };
+            }
           }
         } else if (myOpenStatus === 'pairs') {
           const extraPairs = findBestPairs(combined, okeySpec, leftDiscardTop.id);
@@ -641,16 +665,39 @@ export function chooseOkey101BotAction(view: Okey101BotView): Okey101Action {
     }
   }
 
-  // D) Açış türüne göre yeni per veya yeni çift ekleme
+  // D) Açış türüne göre yeni per veya yeni çift ekleme (+ çift açanın alanına çift işleme)
   const reqId = mustUseTileId !== null && !usedDiscardTile ? mustUseTileId : null;
-  if (myOpenStatus === 'melds' && hand.length >= 4) {
-    const extra = findBestMeldCombination(hand, okeySpec, allowWrap, reqId);
-    if (extra && extra.melds.length > 0) {
-      return {
-        type: 'add_meld',
-        seat,
-        tileIds: extra.melds[0]!,
-      };
+  if (myOpenStatus === 'melds') {
+    if (hand.length >= 4) {
+      const extra = findBestMeldCombination(hand, okeySpec, allowWrap, reqId);
+      if (extra && extra.melds.length > 0) {
+        return {
+          type: 'add_meld',
+          seat,
+          tileIds: extra.melds[0]!,
+        };
+      }
+    }
+    const pairsOpenerSeat = openStatus.findIndex((s) => s === 'pairs');
+    if (
+      config.okey101.pairLayoffEnabled &&
+      pairsOpenerSeat !== -1 &&
+      hand.length >= 3
+    ) {
+      // Gerçek okey harcamadan (veya 3 taş kalmışken) doğal çifti çift açanın alanına işle
+      const naturalPairs = findBestPairs(
+        hand.filter((t) => !isRealOkey(t, okeySpec) || hand.length <= 3),
+        okeySpec,
+        reqId,
+      );
+      if (naturalPairs.length > 0) {
+        return {
+          type: 'layoff_pair_to_pairs_player',
+          seat,
+          targetSeat: pairsOpenerSeat as SeatIndex,
+          pair: naturalPairs[0]!,
+        };
+      }
     }
   } else if (myOpenStatus === 'pairs' && hand.length >= 3) {
     const extraPairs = findBestPairs(hand, okeySpec, reqId);

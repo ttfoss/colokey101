@@ -74,23 +74,48 @@ describe('RuleConfig ve Standart Ayarlar', () => {
     expect(isStandardRuleConfig(okey101Unpaired)).toBe(true);
     expect(isStandardRuleConfig(okey101Paired)).toBe(true);
     expect(okey101Unpaired.okey101.totalHands).toBe(5);
-    expect(okey101Unpaired.okey101.allowWrap12131).toBe(false);
+    expect(okey101Unpaired.okey101.allowWrap12131).toBe(true);
+    expect(okey101Unpaired.okey101.pairLayoffEnabled).toBe(true);
     expect(okey101Unpaired.okey101.katlamali).toBe(true);
     expect(okey101Unpaired.okey101.penaltiesEnabled).toBe(true);
+    expect(okey101Unpaired.okey101.okeyStolenPenalty).toBe(101);
   });
 
-  it('herhangi bir kural veya puan değiştirildiğinde standart dışı işaretler', () => {
+  it('yalnızca ceza ayarları değiştirildiğinde maç yine sıralamaya girer; diğer kural değişimleri sıralama dışı sayılır (Madde 6)', () => {
+    const customPenaltiesOnly = {
+      ...createStandardRuleConfig('okey-101'),
+      okey101: {
+        ...STANDARD_OKEY_101_CONFIG,
+        discardOkeyPenalty: 303,
+        discardIslekPenalty: 0,
+        okeyStolenPenalty: 505,
+      },
+    };
+    expect(isStandardRuleConfig(customPenaltiesOnly)).toBe(true);
+
     const customDuz = {
       ...createStandardRuleConfig('duz-okey'),
       duzOkey: { ...STANDARD_DUZ_OKEY_CONFIG, startingScore: 30 },
     };
     expect(isStandardRuleConfig(customDuz)).toBe(false);
 
-    const custom101 = {
+    const custom101Kat = {
       ...createStandardRuleConfig('okey-101'),
       okey101: { ...STANDARD_OKEY_101_CONFIG, katlamali: false },
     };
-    expect(isStandardRuleConfig(custom101)).toBe(false);
+    expect(isStandardRuleConfig(custom101Kat)).toBe(false);
+
+    const custom101PairLayoff = {
+      ...createStandardRuleConfig('okey-101'),
+      okey101: { ...STANDARD_OKEY_101_CONFIG, pairLayoffEnabled: false },
+    };
+    expect(isStandardRuleConfig(custom101PairLayoff)).toBe(false);
+
+    const custom101Wrap = {
+      ...createStandardRuleConfig('okey-101'),
+      okey101: { ...STANDARD_OKEY_101_CONFIG, allowWrap12131: false },
+    };
+    expect(isStandardRuleConfig(custom101Wrap)).toBe(false);
   });
 
   it('JSON dışa/içe aktarımında birebir korunur', () => {

@@ -135,13 +135,14 @@ export function renderLobbyView(params: RenderLobbyParams): HTMLDivElement {
 
   const summaryList = document.createElement('ul');
   summaryList.className = 'lobby-summary-list';
+  const fmtPen = (v: number) =>
+    !config.okey101.penaltiesEnabled || v <= 0 ? 'Kapalı' : `+${v}`;
   const items: string[] = is101
     ? [
         `El sayısı: ${config.okey101.totalHands} el (${isPaired ? 'Eşli' : 'Eşsiz'})`,
-        `Açış barajı: ${config.okey101.minOpenPoints} puan / ${config.okey101.minOpenPairs} çift`,
-        `Katlamalı: ${config.okey101.katlamali ? 'Açık' : 'Kapalı'}`,
-        `Cezalar: ${config.okey101.penaltiesEnabled ? `Açık (+${config.okey101.discardOkeyPenalty} / +${config.okey101.discardIslekPenalty})` : 'Kapalı'}`,
-        `12-13-1 serisi: ${config.okey101.allowWrap12131 ? 'Açık' : 'Kapalı'}`,
+        `Açış barajı: ${config.okey101.minOpenPoints} puan / ${config.okey101.minOpenPairs} çift · Katlamalı: ${config.okey101.katlamali ? 'Açık' : 'Kapalı'}`,
+        `12-13-1 serisi: ${config.okey101.allowWrap12131 ? 'Açık' : 'Kapalı'} · Çift işleme: ${config.okey101.pairLayoffEnabled ? 'Açık' : 'Kapalı'}`,
+        `Cezalar: İşlek ${fmtPen(config.okey101.discardIslekPenalty)}, Okey atma ${fmtPen(config.okey101.discardOkeyPenalty)}, Okey çaldırma ${fmtPen(config.okey101.okeyStolenPenalty)}`,
         `Taş işareti: ${prefs.labelMode === 'letters' ? 'Harf (A/B/C/D)' : 'Sembol (▲/●/■/★)'}`,
       ]
     : [
