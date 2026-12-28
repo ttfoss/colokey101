@@ -1,10 +1,13 @@
 import { UI_THEME } from './theme';
 
+export type StageLayoutMode = 'fixed-game' | 'fluid-menu';
+
 export interface StageController {
   readonly root: HTMLDivElement;
   readonly stage: HTMLDivElement;
   readonly portraitOverlay: HTMLDivElement;
   readonly getScale: () => number;
+  readonly setLayoutMode: (mode: StageLayoutMode) => void;
   readonly clientToStage: (clientX: number, clientY: number) => {
     x: number;
     y: number;
@@ -14,9 +17,9 @@ export interface StageController {
 }
 
 /**
- * Sabit 1280x720 sahneyi oranı bozulmadan ekrana sığdırır.
- * Boşluklar masa renginde (#24384A) kalır.
- * Telefonda dikey konumda "Telefonu yatay çevir" uyarısını gösterir.
+ * Oyun içi: sabit 1280x720 sahneyi oranı bozulmadan ekrana sığdırır.
+ * Ana menü ('fluid-menu'): doğrudan yüzdelik oranlarla ekrana göre konumlanır.
+ * Boşluklar masa renginde (#24384A) kalır; dikey telefonda "Telefonu yatay çevir" gösterilir.
  */
 export function createFixedStage(mountTarget: HTMLElement): StageController {
   const root = document.createElement('div');
@@ -52,6 +55,7 @@ export function createFixedStage(mountTarget: HTMLElement): StageController {
   mountTarget.appendChild(root);
 
   let currentScale = 1;
+  let layoutMode: StageLayoutMode = 'fixed-game';
 
   const isPortraitPhoneLike = (vw: number, vh: number): boolean => {
     if (vh <= vw) return false;
@@ -65,19 +69,46 @@ export function createFixedStage(mountTarget: HTMLElement): StageController {
     const vw = window.visualViewport?.width ?? window.innerWidth;
     const vh = window.visualViewport?.height ?? window.innerHeight;
 
-    const scale = Math.min(vw / UI_THEME.stageWidth, vh / UI_THEME.stageHeight);
-    currentScale = Number.isFinite(scale) && scale > 0 ? scale : 1;
+    if (layoutMode === 'fluid-menu') {
+      root.classList.add('viewport-shell--fluid');
+      stage.classList.add('fixed-stage--fluid');
+      stage.style.width = '100%';
+      stage.style.height = '100%';
+      stage.style.transform = 'none';
+      currentScale = 1;
+      root.style.setProperty('--stage-scale', '1');
+    } else {
+      root.classList.remove('viewport-shell--fluid');
+      stage.classList.remove('fixed-stage--fluid');
+      stage.style.width = `${UI_THEME.stageWidth}px`;
+      stage.style.height = `${UI_THEME.stageHeight}px`;
 
-    stage.style.transform = `scale(${currentScale})`;
-    root.style.setProperty('--stage-scale', String(currentScale));
+      const scale = Math.min(vw / UI_THEME.stageWidth, vh / UI_THEME.stageHeight);
+      currentScale = Number.isFinite(scale) && scale > 0 ? scale : 1;
+
+      stage.style.transform = `scale(${currentScale})`;
+      root.style.setProperty('--stage-scale', String(currentScale));
+    }
 
     const showPortrait = isPortraitPhoneLike(vw, vh);
     portraitOverlay.classList.toggle('is-visible', showPortrait);
     stage.setAttribute('aria-hidden', showPortrait ? 'true' : 'false');
   };
 
+  const setLayoutMode = (mode: StageLayoutMode): void => {
+    if (layoutMode === mode) return;
+    layoutMode = mode;
+    update();
+  };
+
   const clientToStage = (clientX: number, clientY: number) => {
     const rect = stage.getBoundingClientRect();
+    if (layoutMode === 'fluid-menu') {
+      return {
+        x: clientX - rect.left,
+        y: clientY - rect.top,
+      };
+    }
     const scaleX = rect.width / UI_THEME.stageWidth || currentScale || 1;
     const scaleY = rect.height / UI_THEME.stageHeight || currentScale || 1;
     return {
@@ -102,6 +133,7 @@ export function createFixedStage(mountTarget: HTMLElement): StageController {
     stage,
     portraitOverlay,
     getScale: () => currentScale,
+    setLayoutMode,
     clientToStage,
     update,
     destroy,

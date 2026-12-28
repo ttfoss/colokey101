@@ -3381,6 +3381,7 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
       render();
       return;
     }
+    stageCtrl.setLayoutMode('fixed-game');
     if (mountedScreenMode !== 'game') {
       render();
       return;
@@ -3393,6 +3394,7 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
   const render = (): void => {
     const activeMatch = getActiveMatch();
     if (screen === 'lobby' || !activeMatch) {
+      stageCtrl.setLayoutMode('fluid-menu');
       cancelActiveDrag();
       mountedScreenMode = 'lobby';
       stageCtrl.stage.innerHTML = '';
@@ -3508,6 +3510,7 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
       return;
     }
 
+    stageCtrl.setLayoutMode('fixed-game');
     if (mountedScreenMode !== 'game') {
       mountedScreenMode = 'game';
       stageCtrl.stage.innerHTML = '';

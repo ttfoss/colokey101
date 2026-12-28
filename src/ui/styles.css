@@ -2173,3 +2173,151 @@ body {
   height: 430px;
   display: block;
 }
+
+
+/* =========================================================
+   YÜZDELİK EKRAN KONUMLU ANA MENÜ DENEMESİ (OYUN İÇİ SABİT 1280x720 KORUNUR)
+   Eski sabit 1240x688 ana menü kuralları yukarıda korunur;
+   bu blok yalnızca .fixed-stage--fluid sınıfı aktifken devreye girer.
+   ========================================================= */
+.viewport-shell--fluid {
+  display: block;
+}
+
+.fixed-stage--fluid {
+  width: 100%;
+  height: 100%;
+  transform: none;
+}
+
+.fixed-stage--fluid .lobby-screen,
+.fixed-stage--fluid .modal-backdrop {
+  width: 100%;
+  height: 100%;
+  padding: 2vh 2vw;
+}
+
+.fixed-stage--fluid .lobby-card,
+.fixed-stage--fluid .modal-card,
+.fixed-stage--fluid .modal-card--narrow,
+.fixed-stage--fluid .modal-card--settings,
+.fixed-stage--fluid .modal-card--breakdown,
+.fixed-stage--fluid .modal-card--stats {
+  width: 96vw;
+  height: 96vh;
+  max-width: 96vw;
+  max-height: 96vh;
+  padding: clamp(10px, 2vh, 22px) clamp(12px, 2vw, 26px);
+  gap: clamp(8px, 1.5vh, 14px);
+  box-shadow: none;
+}
+
+.fixed-stage--fluid .lobby-title {
+  font-size: clamp(20px, 3vh, 30px);
+}
+
+.fixed-stage--fluid .lobby-sub {
+  font-size: clamp(12px, 1.7vh, 14px);
+}
+
+.fixed-stage--fluid .lobby-body-grid {
+  gap: clamp(10px, 1.8vw, 20px);
+}
+
+.fixed-stage--fluid .lobby-box {
+  padding: clamp(10px, 1.6vh, 18px) clamp(12px, 1.6vw, 20px);
+  gap: clamp(6px, 1.2vh, 12px);
+}
+
+.fixed-stage--fluid .settings-section {
+  padding: clamp(8px, 1.3vh, 12px) clamp(10px, 1.4vw, 16px);
+  gap: clamp(6px, 1vh, 8px);
+}
+
+.fixed-stage--fluid .settings-grid {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: clamp(6px, 1vh, 10px);
+}
+
+.fixed-stage--fluid .stats-chart-wrap {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.fixed-stage--fluid .stats-svg {
+  flex: 1 1 auto;
+  height: 100%;
+  min-height: 180px;
+}
+
+@media (max-width: 980px) {
+  .fixed-stage--fluid .settings-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+@media (max-height: 540px) {
+  .fixed-stage--fluid .lobby-screen,
+  .fixed-stage--fluid .modal-backdrop {
+    padding: 1.5vh 1.5vw;
+  }
+
+  .fixed-stage--fluid .lobby-card,
+  .fixed-stage--fluid .modal-card,
+  .fixed-stage--fluid .modal-card--narrow,
+  .fixed-stage--fluid .modal-card--settings,
+  .fixed-stage--fluid .modal-card--breakdown,
+  .fixed-stage--fluid .modal-card--stats {
+    width: 97vw;
+    height: 97vh;
+    max-width: 97vw;
+    max-height: 97vh;
+    padding: 8px 12px;
+    gap: 6px;
+  }
+
+  .fixed-stage--fluid .lobby-title,
+  .fixed-stage--fluid .modal-card__title {
+    font-size: 17px;
+  }
+
+  .fixed-stage--fluid .lobby-sub,
+  .fixed-stage--fluid .lobby-summary-list,
+  .fixed-stage--fluid .lobby-seat-row,
+  .fixed-stage--fluid .settings-field {
+    font-size: 11px;
+  }
+
+  .fixed-stage--fluid .btn {
+    height: 30px;
+    padding: 0 10px;
+    font-size: 12px;
+  }
+
+  .fixed-stage--fluid .btn--sm {
+    height: 25px;
+    padding: 0 8px;
+    font-size: 11px;
+  }
+
+  .fixed-stage--fluid .lobby-start-btn {
+    height: 34px;
+    font-size: 13px;
+  }
+
+  .fixed-stage--fluid .settings-text-input,
+  .fixed-stage--fluid .penalty-stepper {
+    height: 28px;
+    font-size: 12px;
+  }
+
+  .fixed-stage--fluid .penalty-stepper__btn {
+    width: 26px;
+    height: 22px;
+  }
+
+  .fixed-stage--fluid .settings-grid {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 5px;
+  }
+}
