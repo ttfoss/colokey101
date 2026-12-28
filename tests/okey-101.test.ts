@@ -2121,5 +2121,174 @@ describe('101 Okey — Yeni Kurallar (Çift İşleme, Okey Çaldırma, Özelleş
       expect(res.state.hand.penalties).toHaveLength(1);
       expect(res.state.hand.penalties[0]!.points).toBe(202);
     });
+
+    it('yandan alınan taş ile perden okey alma, çift işleme ve 12-13-1 işlek 1 taşı cezaları doğru işler', () => {
+      // 1) Yandan atılan Sarı 7 ile Seat 0'ın perinden okey alma -> Seat 1'e 7x10=70, Seat 0'a +101 okey_stolen
+      const okey1 = nt('black', 5, 0);
+      const meldWithOkey = makeTableMeld(1, 0, [nt('red', 7), nt('blue', 7), okey1]);
+      const yellow7 = nt('yellow', 7);
+      const stateOkeyTake = setupCustomState({
+        currentSeat: 1,
+        openStatus: ['melds', 'melds', 'melds', 'none'],
+        tableMelds: [meldWithOkey],
+        hands: [
+          [nt('black', 1)],
+          [yellow7, nt('black', 2)],
+          [nt('blue', 1), nt('blue', 2)],
+          [nt('black', 3)],
+        ],
+      });
+      const seededOkeyTake: Okey101MatchState = {
+        ...stateOkeyTake,
+        hand: { ...stateOkeyTake.hand, tilePlacedBySeat: { [okey1.id]: 0 } },
+      };
+
+      let r1 = applyOkey101Action(seededOkeyTake, {
+        type: 'discard',
+        seat: 1,
+        tileId: yellow7.id,
+      });
+      expect(r1.ok).toBe(true);
+      r1 = applyOkey101Action(r1.state, { type: 'draw_from_discard', seat: 2 });
+      expect(r1.ok).toBe(true);
+      r1 = applyOkey101Action(r1.state, {
+        type: 'take_okey_from_meld',
+        seat: 2,
+        meldId: meldWithOkey.id,
+        tileId: yellow7.id,
+      });
+      expect(r1.ok).toBe(true);
+      r1 = applyOkey101Action(r1.state, {
+        type: 'discard',
+        seat: 2,
+        tileId: r1.state.hand.hands[2][0]!.id,
+      });
+      expect(r1.ok).toBe(true);
+      expect(r1.state.hand.penalties).toContainEqual(
+        expect.objectContaining({ seat: 0, kind: 'okey_stolen', points: 101 }),
+      );
+      expect(r1.state.hand.penalties).toContainEqual(
+        expect.objectContaining({
+          seat: 1,
+          kind: 'discard_laid_off',
+          points: 70,
+          tileNumber: 7,
+          multiplier: 10,
+        }),
+      );
+
+      // 2) Yandan atılan Mavi 9 ile çift açmış oyuncunun alanına çift işleme -> Seat 1'e 9x10=90
+      const blue9a = nt('blue', 9, 0);
+      const blue9b = nt('blue', 9, 1);
+      const statePairLayoff = setupCustomState({
+        currentSeat: 1,
+        openStatus: ['pairs', 'melds', 'melds', 'none'],
+        hands: [
+          [nt('black', 1)],
+          [blue9a, nt('black', 2)],
+          [blue9b, nt('yellow', 2), nt('yellow', 3)],
+          [nt('black', 3)],
+        ],
+      });
+      let r2 = applyOkey101Action(statePairLayoff, {
+        type: 'discard',
+        seat: 1,
+        tileId: blue9a.id,
+      });
+      expect(r2.ok).toBe(true);
+      r2 = applyOkey101Action(r2.state, { type: 'draw_from_discard', seat: 2 });
+      expect(r2.ok).toBe(true);
+      r2 = applyOkey101Action(r2.state, {
+        type: 'layoff_pair_to_pairs_player',
+        seat: 2,
+        targetSeat: 0,
+        pair: [blue9a.id, blue9b.id],
+      });
+      expect(r2.ok).toBe(true);
+      r2 = applyOkey101Action(r2.state, {
+        type: 'discard',
+        seat: 2,
+        tileId: r2.state.hand.hands[2][0]!.id,
+      });
+      expect(r2.ok).toBe(true);
+      expect(r2.state.hand.penalties).toHaveLength(1);
+      expect(r2.state.hand.penalties[0]).toMatchObject({
+        seat: 1,
+        kind: 'discard_laid_off',
+        points: 90,
+        tileNumber: 9,
+        multiplier: 10,
+      });
+
+      // 3) 12-13-1 işlek 1 taşı: alınmazsa +101, alınıp işlenirse 1 x 10 = +10
+      const run111213 = makeTableMeld(1, 0, [
+        nt('red', 11),
+        nt('red', 12),
+        nt('red', 13),
+      ]);
+      const red1 = nt('red', 1);
+      const stateWrap1 = setupCustomState({
+        currentSeat: 1,
+        openStatus: ['melds', 'melds', 'melds', 'none'],
+        tableMelds: [run111213],
+        hands: [
+          [nt('black', 1)],
+          [red1, nt('black', 2)],
+          [nt('yellow', 2), nt('yellow', 3)],
+          [nt('black', 3)],
+        ],
+        drawPile: [nt('blue', 4), nt('blue', 5)],
+      });
+      const afterDisc1 = applyOkey101Action(stateWrap1, {
+        type: 'discard',
+        seat: 1,
+        tileId: red1.id,
+      });
+      expect(afterDisc1.ok).toBe(true);
+
+      // 3a) Alınmazsa +101 discard_islek
+      let r3a = applyOkey101Action(afterDisc1.state, {
+        type: 'draw_from_deck',
+        seat: 2,
+      });
+      r3a = applyOkey101Action(r3a.state, {
+        type: 'discard',
+        seat: 2,
+        tileId: r3a.state.hand.hands[2][0]!.id,
+      });
+      expect(r3a.ok).toBe(true);
+      expect(r3a.state.hand.penalties[0]).toMatchObject({
+        seat: 1,
+        kind: 'discard_islek',
+        points: 101,
+      });
+
+      // 3b) Alınıp 11-12-13'e işlenirse 1 x 10 = +10 discard_laid_off
+      let r3b = applyOkey101Action(afterDisc1.state, {
+        type: 'draw_from_discard',
+        seat: 2,
+      });
+      r3b = applyOkey101Action(r3b.state, {
+        type: 'layoff_to_meld',
+        seat: 2,
+        meldId: run111213.id,
+        tileIds: [red1.id],
+      });
+      expect(r3b.ok).toBe(true);
+      r3b = applyOkey101Action(r3b.state, {
+        type: 'discard',
+        seat: 2,
+        tileId: r3b.state.hand.hands[2][0]!.id,
+      });
+      expect(r3b.ok).toBe(true);
+      expect(r3b.state.hand.penalties).toHaveLength(1);
+      expect(r3b.state.hand.penalties[0]).toMatchObject({
+        seat: 1,
+        kind: 'discard_laid_off',
+        points: 10,
+        tileNumber: 1,
+        multiplier: 10,
+      });
+    });
   });
 });
