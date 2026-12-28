@@ -13,7 +13,18 @@
   - Her bulut sağlayıcı cihazda kendi izole `IndexedDB` deposunu (`okey_101_cloud_<hash>`) kullanır; bulut + P2P veya farklı sağlayıcıların karıştığı odalar otomatik sıralamasız (`Isınma`) oynanır.
 - **Worker (`worker/`):** Artımlı `since` eşitleme (`WHERE created_at >= ?`) eklendi; `PBKDF2-SHA256`, `HMAC-SHA256`, şifre değiştirme, yönetici sıfırlama ve `verifyMatchRecordIntegrity` doğrulaması aktif.
 - **Açık Kaynak & Belgeleme:** `LICENSE` (**GNU GPLv3**) ve `@sematurkoz` + `@velitegin` (`ttfoss`) atıflı [README.md](file:///home/velitegin/.antigravity/README.md) eklendi; eski Fedora notu `~/fedora-notlari.md` olarak korundu.
-- **Doğrulama:** **11 test dosyasında 95 test yeşil**, `tsc --noEmit` (worker dahil) ve `vite build` hatasız.
+- **Doğrulama:** **11 test dosyasında 97 test yeşil**, `tsc --noEmit` (worker dahil) ve `vite build` hatasız.
+
+## Ağ / PeerJS Sertleştirmesi & Opsiyonel Cloudflare TURN
+- **PeerJS Taşıyıcısı (`src/net/peerJsTransport.ts`):**
+  - `pendingOutbound` zaman aşımı (`7.5 sn`), `peer-unavailable` hedef çözümleme (`extractUnavailablePeerId`) ve `RTCPeerConnection` `iceconnectionstatechange` (`failed`) takibiyle takılı kalma (deadlock) giderildi; hiç eş yokken 3.5 sn'de bir hızlı yeniden deneme yapılır.
+  - Çoklu STUN (`stun.l.google.com`, `stun1`, `stun2`, `stun.cloudflare.com`) + opsiyonel TURN `extraIceServers` eklendi; sinyal sunucusu hatası ile dolu yuva ayrıldı.
+- **RoomNode Düzeltmeleri (`src/net/roomNode.ts`):**
+  - `reconcileWithKnownEnvelopes` içindeki ölü `winner.epoch > this.currentEpoch` karşılaştırması `prevEpoch` ile düzeltildi.
+  - `autoJoinSent` başarısız komutta sıfırlanır ve `handleStateSyncResponse` sonrası da `maybeAutoJoinRoom` çalışır; `media_sync` oynatma listesi (`listId`) yayınlarını da destekler.
+- **Bağlantı Ekranı & Opsiyonel TURN (`src/ui/lobbyView.ts`, `src/ui/gameApp.ts`, `worker/src/index.ts`, `src/storage/cloudSync.ts`):**
+  - Canlı geçen süre, sinyal/ICE durumu, 8 sn sonrası (veya ICE `failed` anında) VPN/Opera/güvenlik duvarı uyarısı ve **`Tekrar Dene`** düğmesi eklendi.
+  - Worker'da opsiyonel `/api/turn` (`CF_TURN_TOKEN_ID` + `CF_TURN_API_TOKEN` tanımlıysa Cloudflare Calls TURN ICE döner, değilse boş dizi) eklendi.
 
 ## Oyun İçi Yüzen YouTube Penceresi & Seviye 2 Canlı Senkron İzleme
 - **Kalıcı Medya Katmanı (`src/ui/youtubePopup.ts`, `src/ui/gameApp.ts`, `src/ui/styles.css`):**

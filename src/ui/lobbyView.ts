@@ -20,6 +20,8 @@ export interface RenderLobbyParams {
   readonly savedMatchCount: number;
   readonly roomState: RoomState | null;
   readonly connectingRoomCode: string | null;
+  readonly connectingStatusText?: string | null;
+  readonly connectingHintText?: string | null;
   readonly connectedPeerCount: number;
   readonly mySeat: SeatIndex | null;
   readonly isRoomFull: boolean;
@@ -34,6 +36,7 @@ export interface RenderLobbyParams {
   readonly onStartSoloGame: () => void;
   readonly onCreateRoom: () => void;
   readonly onJoinRoom: (roomCode: string) => void;
+  readonly onRetryJoinRoom?: () => void;
   readonly onLeaveRoom: () => void;
   readonly onCopyRoomLink: () => void;
   readonly onToggleReady: (ready: boolean) => void;
@@ -116,6 +119,8 @@ export function renderLobbyView(params: RenderLobbyParams): HTMLDivElement {
     savedMatchCount,
     roomState,
     connectingRoomCode,
+    connectingStatusText,
+    connectingHintText,
     connectedPeerCount,
     mySeat,
     isRoomFull,
@@ -130,6 +135,7 @@ export function renderLobbyView(params: RenderLobbyParams): HTMLDivElement {
     onStartSoloGame,
     onCreateRoom,
     onJoinRoom,
+    onRetryJoinRoom,
     onLeaveRoom,
     onCopyRoomLink,
     onToggleReady,
@@ -146,6 +152,9 @@ export function renderLobbyView(params: RenderLobbyParams): HTMLDivElement {
 
   // --- 1) ODAYA BAĞLANILIYOR DURUMU ---
   if (connectingRoomCode && !roomState) {
+    const statusLine =
+      connectingStatusText ??
+      `Oda <strong>${connectingRoomCode}</strong> aranıyor. Odadaki cihazlara doğrudan bağlanılıyor…`;
     panel.innerHTML = `
       <div class="lobby-head">
         <div>
@@ -155,9 +164,12 @@ export function renderLobbyView(params: RenderLobbyParams): HTMLDivElement {
       </div>
       <div class="lobby-box">
         <div class="lobby-box__title">Bağlantı Durumu</div>
-        <div class="lobby-connecting-msg">
-          Oda <strong>${connectingRoomCode}</strong> aranıyor. Odadaki cihazlara doğrudan bağlanılıyor…
-        </div>
+        <div class="lobby-connecting-msg">${statusLine}</div>
+        ${
+          connectingHintText
+            ? `<div class="lobby-connecting-hint">${connectingHintText}</div>`
+            : ''
+        }
       </div>
     `;
     const actions = document.createElement('div');
@@ -168,6 +180,16 @@ export function renderLobbyView(params: RenderLobbyParams): HTMLDivElement {
     leaveBtn.textContent = 'Vazgeç';
     leaveBtn.addEventListener('click', onLeaveRoom);
     actions.appendChild(leaveBtn);
+
+    if (onRetryJoinRoom) {
+      const retryBtn = document.createElement('button');
+      retryBtn.type = 'button';
+      retryBtn.className = connectingHintText ? 'btn btn--primary' : 'btn';
+      retryBtn.textContent = 'Tekrar Dene';
+      retryBtn.addEventListener('click', onRetryJoinRoom);
+      actions.appendChild(retryBtn);
+    }
+
     panel.appendChild(actions);
     wrap.appendChild(panel);
     return wrap;

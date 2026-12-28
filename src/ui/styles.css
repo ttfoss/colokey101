@@ -2384,7 +2384,19 @@ body {
 .lobby-connecting-msg {
   font-size: 15px;
   color: #e6dfd0;
-  padding: 12px 0;
+  padding: 10px 0 4px;
+}
+
+.lobby-connecting-hint {
+  margin-top: 8px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: rgba(242, 184, 75, 0.16);
+  border: 1.5px solid #f2b84b;
+  color: #f4ecdc;
+  font-size: 13.5px;
+  line-height: 1.45;
+  font-weight: 700;
 }
 
 .takeover-score-banner {

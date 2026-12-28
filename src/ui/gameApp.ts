@@ -47,6 +47,7 @@ import {
   createDefaultMatchStore,
   createProviderMatchStore,
   ensurePlayerProfile,
+  fetchCloudTurnIceServers,
   formatProviderShortLabel,
   generateUuid,
   loadCloudSession,
@@ -379,6 +380,9 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
   let roomSyncUnsub: (() => void) | null = null;
   let roomMediaUnsub: (() => void) | null = null;
   let connectingRoomCode: string | null = null;
+  let connectingStartedAtMs: number | null = null;
+  let connectingTicker: number | null = null;
+  let connectingAttemptSeq = 0;
   let lastMpHandNumber: number | null = null;
   let lastMpHandSignature = '';
   let lastMpRoomNotice: string | null = null;
@@ -681,8 +685,17 @@ self.onmessage = (e) => {
   };
 
   // --- ÇOK OYUNCULU ODA YAŞAM DÖNGÜSÜ ---
+  const clearConnectingTicker = (): void => {
+    if (connectingTicker !== null) {
+      window.clearInterval(connectingTicker);
+      connectingTicker = null;
+    }
+  };
+
   const teardownRoom = (notifyLeave = false): void => {
     clearPauseCountdownTimer();
+    clearConnectingTicker();
+    connectingAttemptSeq++;
     if (roomNode && notifyLeave) {
       void roomNode.submitCommand({ type: 'leave_room' });
     }
@@ -703,6 +716,7 @@ self.onmessage = (e) => {
       roomNode = null;
     }
     connectingRoomCode = null;
+    connectingStartedAtMs = null;
     lastMpHandNumber = null;
     lastMpHandSignature = '';
     lastMpRoomNotice = null;
@@ -717,6 +731,8 @@ self.onmessage = (e) => {
       render();
       return;
     }
+    clearConnectingTicker();
+    connectingStartedAtMs = null;
 
     if (rs.lastNotice && rs.lastNotice !== lastMpRoomNotice) {
       lastMpRoomNotice = rs.lastNotice;
@@ -797,44 +813,77 @@ self.onmessage = (e) => {
     soloMatch = null;
     teardownRoom(false);
 
+    const attemptSeq = ++connectingAttemptSeq;
     connectingRoomCode = clean;
+    connectingStartedAtMs = Date.now();
     setRoomCodeInUrl(clean);
 
-    const transport = new PeerJsMeshTransport({ roomCode: clean });
-    const node = new RoomNode({
-      roomCode: clean,
-      profile,
-      initialConfig: config,
-      isCreator,
-      transport,
-      snapshotStore,
-      matchStore,
-      providerUrl: cloudSession?.serverUrl ?? null,
-      enableMatchArchiveSync: false,
-    });
-
-    roomNode = node;
-    roomUnsub = node.subscribe(() => handleRoomStateUpdated());
-    roomSyncUnsub = node.onMatchRecordsSynced((added) => {
-      refreshMatchCount();
-      showNotice(`${added} maç kaydı eşler arası senkronize edildi.`);
-    });
-    roomMediaUnsub = node.subscribeMedia(() => {
-      ytPopup.handleRemoteMediaStates(node.getMediaStates());
-      if (screen === 'game' && mountedScreenMode === 'game') {
-        renderTableLayer();
+    connectingTicker = window.setInterval(() => {
+      if (!connectingRoomCode || getRoomState()) {
+        clearConnectingTicker();
+        return;
       }
-    });
+      if (screen === 'lobby') {
+        render();
+      }
+    }, 1000);
 
     render();
-    void node.start().catch((err: unknown) => {
-      const msg =
-        err instanceof Error ? err.message : 'Odaya bağlanılamadı.';
-      showNotice(msg);
-      teardownRoom(false);
-      screen = 'lobby';
+
+    const startWithIce = (extraIceServers: RTCIceServer[]): void => {
+      if (attemptSeq !== connectingAttemptSeq) return;
+
+      const transport = new PeerJsMeshTransport({
+        roomCode: clean,
+        ...(extraIceServers.length > 0 ? { extraIceServers } : {}),
+      });
+      const node = new RoomNode({
+        roomCode: clean,
+        profile,
+        initialConfig: config,
+        isCreator,
+        transport,
+        snapshotStore,
+        matchStore,
+        providerUrl: cloudSession?.serverUrl ?? null,
+        enableMatchArchiveSync: false,
+      });
+
+      roomNode = node;
+      roomUnsub = node.subscribe(() => handleRoomStateUpdated());
+      roomSyncUnsub = node.onMatchRecordsSynced((added) => {
+        refreshMatchCount();
+        showNotice(`${added} maç kaydı eşler arası senkronize edildi.`);
+      });
+      roomMediaUnsub = node.subscribeMedia(() => {
+        ytPopup.handleRemoteMediaStates(node.getMediaStates());
+        if (screen === 'game' && mountedScreenMode === 'game') {
+          renderTableLayer();
+        }
+      });
+
       render();
-    });
+      void node.start().catch((err: unknown) => {
+        if (attemptSeq !== connectingAttemptSeq) return;
+        const msg =
+          err instanceof Error ? err.message : 'Odaya bağlanılamadı.';
+        showNotice(msg);
+        teardownRoom(false);
+        screen = 'lobby';
+        render();
+      });
+    };
+
+    if (cloudSession) {
+      void fetchCloudTurnIceServers(
+        cloudSession.serverUrl,
+        cloudSession.token,
+      ).then((turnServers) => {
+        startWithIce(turnServers);
+      });
+    } else {
+      startWithIce([]);
+    }
   };
 
   // --- TEK CİHAZ (SOLO) MAÇ YÖNETİMİ ---
@@ -4205,6 +4254,28 @@ self.onmessage = (e) => {
       ytPopup.close();
       mountedScreenMode = 'lobby';
       stageCtrl.stage.innerHTML = '';
+      const currentRoomState = getRoomState();
+      const elapsedSec =
+        connectingStartedAtMs !== null
+          ? Math.max(0, Math.floor((Date.now() - connectingStartedAtMs) / 1000))
+          : 0;
+      const transportStatus = roomNode?.getTransportStatus() ?? 'connecting';
+      const transportDetail = roomNode?.getTransportDetail();
+      const isIceFailed = Boolean(transportDetail?.startsWith('ice_failed:'));
+      let connectingStatusText: string | null = null;
+      let connectingHintText: string | null = null;
+      if (connectingRoomCode && !currentRoomState) {
+        if (transportStatus === 'open') {
+          connectingStatusText = `Oda <strong>${connectingRoomCode}</strong>: Sinyal sunucusu hazır, odadaki cihazlarla doğrudan bağlantı kuruluyor… (${elapsedSec} sn)`;
+        } else {
+          connectingStatusText = `Oda <strong>${connectingRoomCode}</strong>: Sinyal sunucusuna bağlanılıyor… (${elapsedSec} sn)`;
+        }
+        if (isIceFailed || elapsedSec >= 8) {
+          connectingHintText =
+            '▲ Bağlantı gecikti. Tarayıcınızda VPN (özellikle Opera VPN) veya katı güvenlik duvarı açıksa kapatıp "Tekrar Dene"ye basın; oda sahibinin oda ekranında olduğundan emin olun.';
+        }
+      }
+
       stageCtrl.stage.appendChild(
         renderLobbyView({
           config: getActiveConfig(),
@@ -4215,8 +4286,10 @@ self.onmessage = (e) => {
             ? formatProviderShortLabel(cloudSession.serverUrl)
             : null,
           savedMatchCount,
-          roomState: getRoomState(),
+          roomState: currentRoomState,
           connectingRoomCode,
+          connectingStatusText,
+          connectingHintText,
           connectedPeerCount: roomNode?.getConnectedPeerCount() ?? 0,
           mySeat: roomNode?.getMySeat() ?? null,
           isRoomFull: roomNode?.isRoomFull() ?? false,
@@ -4276,6 +4349,11 @@ self.onmessage = (e) => {
           },
           onJoinRoom: (code: string) => {
             connectToRoom(code, false);
+          },
+          onRetryJoinRoom: () => {
+            if (connectingRoomCode) {
+              connectToRoom(connectingRoomCode, false);
+            }
           },
           onLeaveRoom: () => {
             teardownRoom(true);

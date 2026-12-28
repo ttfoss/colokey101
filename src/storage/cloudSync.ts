@@ -581,3 +581,45 @@ export class CloudSyncClient {
     }
   }
 }
+
+/**
+ * Bulut sağlayıcıda opsiyonel Cloudflare TURN tanımlıysa kısa ömürlü ICE sunucularını alır.
+ * Hata veya zaman aşımında boş dizi döner; P2P bağlantıyı asla engellemez.
+ */
+export async function fetchCloudTurnIceServers(
+  serverUrl: string,
+  token: string,
+  fetchFn: typeof fetch = fetch,
+): Promise<RTCIceServer[]> {
+  const base = normalizeServerUrl(serverUrl);
+  if (!base || !token) return [];
+  const ctrl =
+    typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer =
+    ctrl !== null ? setTimeout(() => ctrl.abort(), 2200) : null;
+  try {
+    const res = await fetchFn(`${base}/api/turn`, {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${token}`,
+      },
+      ...(ctrl ? { signal: ctrl.signal } : {}),
+    });
+    if (!res.ok) return [];
+    const data = (await res.json()) as {
+      ok?: boolean;
+      iceServers?: unknown;
+    };
+    if (!data.ok || !Array.isArray(data.iceServers)) return [];
+    return data.iceServers.filter(
+      (entry): entry is RTCIceServer =>
+        typeof entry === 'object' &&
+        entry !== null &&
+        'urls' in (entry as Record<string, unknown>),
+    );
+  } catch {
+    return [];
+  } finally {
+    if (timer !== null) clearTimeout(timer);
+  }
+}

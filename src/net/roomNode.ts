@@ -311,6 +311,7 @@ export class RoomNode {
   private readonly peerMediaStates = new Map<string, MediaBroadcastState>();
   private myMediaState: MediaBroadcastState | null = null;
   private transportStatus: TransportStatus = 'idle';
+  private transportDetail: string | undefined = undefined;
 
   constructor(options: RoomNodeOptions) {
     this.roomCode = normalizeRoomCode(options.roomCode);
@@ -365,6 +366,10 @@ export class RoomNode {
 
   getTransportStatus(): TransportStatus {
     return this.transportStatus;
+  }
+
+  getTransportDetail(): string | undefined {
+    return this.transportDetail;
   }
 
   getConnectedPeerCount(): number {
@@ -445,7 +450,7 @@ export class RoomNode {
       hostPlayerId: this.profile.playerId,
       hostDisplayName: this.profile.displayName,
     };
-    if (state.videoId) {
+    if (state.videoId || state.listId) {
       this.myMediaState = state;
       this.peerMediaStates.set(state.hostPlayerId, state);
     } else {
@@ -549,8 +554,9 @@ export class RoomNode {
       this.transport.onPeerConnected((id) => this.handlePeerConnected(id)),
       this.transport.onPeerDisconnected((id) => this.handlePeerDisconnected(id)),
       this.transport.onMessage((id, msg) => this.handleMessage(id, msg)),
-      this.transport.onStatusChange((status) => {
+      this.transport.onStatusChange((status, detail) => {
         this.transportStatus = status;
+        this.transportDetail = detail;
         this.emitChange();
       }),
     ];
@@ -741,7 +747,7 @@ export class RoomNode {
     if (this.enableMatchArchiveSync) {
       void this.matchSync.onPeerConnected(remotePeerId);
     }
-    if (this.myMediaState && this.myMediaState.videoId) {
+    if (this.myMediaState && (this.myMediaState.videoId || this.myMediaState.listId)) {
       this.transport.send(remotePeerId, {
         type: 'media_sync',
         state: this.myMediaState,
@@ -861,7 +867,7 @@ export class RoomNode {
     if (msg.type === 'media_sync') {
       const s = msg.state;
       if (s && typeof s.hostPlayerId === 'string') {
-        if (s.videoId) {
+        if (s.videoId || s.listId) {
           this.peerMediaStates.set(s.hostPlayerId, s);
         } else {
           this.peerMediaStates.delete(s.hostPlayerId);
@@ -1019,35 +1025,53 @@ export class RoomNode {
           },
         });
       }
-    } else if (!this.autoJoinSent && this.getMySeat() === null) {
-      if (st.phase === 'lobby') {
-        this.autoJoinSent = true;
-        void this.submitCommand({
-          type: 'join_room',
-          displayName: this.profile.displayName,
-          peerId: this.transport.peerId,
-          ...(this.providerUrl !== undefined
-            ? { providerUrl: this.providerUrl }
-            : {}),
-        });
-      } else if (st.phase === 'playing' || st.phase === 'paused') {
-        const isReturning = st.seats.some(
-          (s) =>
-            s.originalPlayerId === this.profile.playerId &&
-            ((s.controller === 'human' && !s.connected) ||
-              s.controller === 'temp_bot'),
-        );
-        if (isReturning) {
-          this.autoJoinSent = true;
-          void this.submitCommand({
-            type: 'presence_back',
-            displayName: this.profile.displayName,
-          });
-        }
-      }
+    } else {
+      this.maybeAutoJoinRoom();
     }
 
     this.emitChange();
+  }
+
+  private maybeAutoJoinRoom(): void {
+    if (this._isExecutor || this.autoJoinSent || this.getMySeat() !== null) {
+      return;
+    }
+    const st = this.getState();
+    if (!st) return;
+
+    if (st.phase === 'lobby') {
+      this.autoJoinSent = true;
+      void this.submitCommand({
+        type: 'join_room',
+        displayName: this.profile.displayName,
+        peerId: this.transport.peerId,
+        ...(this.providerUrl !== undefined
+          ? { providerUrl: this.providerUrl }
+          : {}),
+      }).then((res) => {
+        if (!res.ok && !this.destroyed && this.getMySeat() === null) {
+          this.autoJoinSent = false;
+        }
+      });
+    } else if (st.phase === 'playing' || st.phase === 'paused') {
+      const isReturning = st.seats.some(
+        (s) =>
+          s.originalPlayerId === this.profile.playerId &&
+          ((s.controller === 'human' && !s.connected) ||
+            s.controller === 'temp_bot'),
+      );
+      if (isReturning) {
+        this.autoJoinSent = true;
+        void this.submitCommand({
+          type: 'presence_back',
+          displayName: this.profile.displayName,
+        }).then((res) => {
+          if (!res.ok && !this.destroyed && this.getMySeat() === null) {
+            this.autoJoinSent = false;
+          }
+        });
+      }
+    }
   }
 
   /**
@@ -1115,14 +1139,15 @@ export class RoomNode {
         winner.stateHash !== this.committedEnvelope.stateHash);
 
     if (shouldAdopt) {
+      const prevEpoch = this.currentEpoch;
       this.committedEnvelope = winner;
       this.pendingReceivedEnvelope = null;
-      this.currentEpoch = Math.max(this.currentEpoch, winner.epoch);
+      this.currentEpoch = Math.max(prevEpoch, winner.epoch);
       this.snapshotStore.save(this.roomCode, winner);
       this.maybeSaveFinalMatchRecord(winner.roomState);
       if (winner.executorPlayerId !== this.profile.playerId && this._isExecutor) {
         // Yalnızca kazanan daha yüksek epoch'taysa geri çekil
-        if (winner.epoch > this.currentEpoch) {
+        if (winner.epoch > prevEpoch) {
           this.stepDown();
         }
       }
@@ -1214,6 +1239,7 @@ export class RoomNode {
       this.currentEpoch = Math.max(this.currentEpoch, envelope.epoch);
       this.snapshotStore.save(this.roomCode, envelope);
       this.maybeSaveFinalMatchRecord(envelope.roomState);
+      this.maybeAutoJoinRoom();
       this.emitChange();
     }
   }

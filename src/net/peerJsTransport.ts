@@ -12,6 +12,30 @@ import { NetMessage } from './types';
 export interface PeerJsTransportOptions {
   readonly roomCode: string;
   readonly probeIntervalMs?: number;
+  readonly outboundTimeoutMs?: number;
+  readonly extraIceServers?: readonly RTCIceServer[];
+}
+
+export const DEFAULT_STUN_ICE_SERVERS: readonly RTCIceServer[] = [
+  { urls: 'stun:stun.l.google.com:19302' },
+  { urls: 'stun:stun1.l.google.com:19302' },
+  { urls: 'stun:stun2.l.google.com:19302' },
+  { urls: 'stun:stun.cloudflare.com:3478' },
+];
+
+interface PendingOutboundEntry {
+  readonly conn: DataConnection;
+  readonly timer: ReturnType<typeof setTimeout>;
+}
+
+/**
+ * PeerJS 'peer-unavailable' hata mesajından (ör. "Could not connect to peer okey101v1-99ETSC-s0")
+ * hedef peer ID'sini güvenle ayıklar.
+ */
+export function extractUnavailablePeerId(message?: string): string | null {
+  if (!message) return null;
+  const m = /Could not connect to peer\s+([A-Za-z0-9_-]+)/i.exec(message);
+  return m?.[1] ?? null;
 }
 
 /**
@@ -20,29 +44,44 @@ export interface PeerJsTransportOptions {
  *   yeni gelenler veya dönenler diğer bağlı cihazları doğrudan bulur.
  * - Çift yönlü eşzamanlı arama (glare) durumunda küçük peerId'nin kanalını tutar ve
  *   yedek kanalı kapatırken yanlış kopma olayı tetiklemez.
+ * - Giden bağlantıları zaman aşımı, 'peer-unavailable' ve ICE 'failed' takibiyle
+ *   temizler; takılı kalma (deadlock) olmadan yeniden dener.
  */
 export class PeerJsMeshTransport implements MeshTransport {
   private readonly roomCode: string;
   private readonly probeIntervalMs: number;
+  private readonly outboundTimeoutMs: number;
+  private readonly iceServers: RTCIceServer[];
   private _peerId = '';
   private peer: Peer | null = null;
   private readonly openConnections = new Map<string, DataConnection>();
-  private readonly pendingOutbound = new Set<string>();
+  private readonly pendingOutbound = new Map<string, PendingOutboundEntry>();
   private readonly silentClosing = new WeakSet<DataConnection>();
   private readonly peerConnectedCbs = new Set<(id: string) => void>();
   private readonly peerDisconnectedCbs = new Set<(id: string) => void>();
   private readonly messageCbs = new Set<(id: string, msg: NetMessage) => void>();
   private readonly statusCbs = new Set<(s: TransportStatus, d?: string) => void>();
   private probeTimer: ReturnType<typeof setInterval> | null = null;
+  private fastProbeTickCount = 0;
+  private failedIceCount = 0;
   private destroyed = false;
 
   constructor(options: PeerJsTransportOptions) {
     this.roomCode = normalizeRoomCode(options.roomCode);
-    this.probeIntervalMs = options.probeIntervalMs ?? 10_000;
+    this.probeIntervalMs = options.probeIntervalMs ?? 3500;
+    this.outboundTimeoutMs = options.outboundTimeoutMs ?? 7500;
+    this.iceServers = [
+      ...DEFAULT_STUN_ICE_SERVERS,
+      ...(options.extraIceServers ?? []),
+    ];
   }
 
   get peerId(): string {
     return this._peerId;
+  }
+
+  getFailedIceCount(): number {
+    return this.failedIceCount;
   }
 
   async connect(): Promise<string> {
@@ -53,31 +92,51 @@ export class PeerJsMeshTransport implements MeshTransport {
       return this._peerId;
     }
 
-    this.emitStatus('connecting');
+    this.emitStatus('connecting', 'Sinyal sunucusuna bağlanılıyor…');
 
+    let signalingFailureCount = 0;
     for (let slot = 0; slot < ROOM_SLOT_COUNT; slot++) {
       if (this.destroyed) throw new Error('Bağlantı iptal edildi.');
       const candidateId = makeRoomSlotPeerId(this.roomCode, slot);
-      const claimed = await this.tryClaimSlot(candidateId);
-      if (claimed) {
+      const outcome = await this.tryClaimSlot(candidateId);
+      if (outcome === 'claimed') {
         this._peerId = candidateId;
-        this.emitStatus('open');
+        this.emitStatus('open', `Yuva hazır (${candidateId.split('-').pop() ?? 's?'})`);
         this.probeAllSlots();
         this.startProbeLoop();
         return candidateId;
       }
-      await new Promise((r) => setTimeout(r, 30 + Math.floor(Math.random() * 40)));
+      if (outcome === 'network_error') {
+        signalingFailureCount++;
+        if (signalingFailureCount >= 3) {
+          const msg =
+            'Sinyal sunucusuna ulaşılamadı. İnternet veya VPN bağlantınızı kontrol edin.';
+          this.emitStatus('error', msg);
+          throw new Error(msg);
+        }
+        await new Promise((r) => setTimeout(r, 400));
+      } else {
+        await new Promise((r) =>
+          setTimeout(r, 30 + Math.floor(Math.random() * 40)),
+        );
+      }
     }
 
-    this.emitStatus('error', 'Oda bağlantı yuvaları dolu.');
-    throw new Error('Oda bağlantı yuvaları dolu.');
+    const fullMsg = 'Oda bağlantı yuvaları dolu.';
+    this.emitStatus('error', fullMsg);
+    throw new Error(fullMsg);
   }
 
-  private tryClaimSlot(candidateId: string): Promise<boolean> {
-    return new Promise<boolean>((resolve) => {
+  private tryClaimSlot(
+    candidateId: string,
+  ): Promise<'claimed' | 'unavailable' | 'network_error'> {
+    return new Promise((resolve) => {
       let settled = false;
       const peer = new Peer(candidateId, {
         debug: 0,
+        config: {
+          iceServers: this.iceServers,
+        },
       });
 
       const cleanupBeforeOpen = () => {
@@ -92,8 +151,8 @@ export class PeerJsMeshTransport implements MeshTransport {
         if (settled) return;
         settled = true;
         cleanupBeforeOpen();
-        resolve(false);
-      }, 6000);
+        resolve('network_error');
+      }, 6500);
 
       peer.on('open', () => {
         if (settled) {
@@ -104,7 +163,7 @@ export class PeerJsMeshTransport implements MeshTransport {
         clearTimeout(timeout);
         this.peer = peer;
         this.attachPeerListeners(peer);
-        resolve(true);
+        resolve('claimed');
       });
 
       peer.on('error', (err: { type?: string }) => {
@@ -113,7 +172,7 @@ export class PeerJsMeshTransport implements MeshTransport {
           settled = true;
           clearTimeout(timeout);
           cleanupBeforeOpen();
-          resolve(false);
+          resolve('unavailable');
         } else if (
           err?.type === 'network' ||
           err?.type === 'server-error' ||
@@ -123,10 +182,25 @@ export class PeerJsMeshTransport implements MeshTransport {
           settled = true;
           clearTimeout(timeout);
           cleanupBeforeOpen();
-          resolve(false);
+          resolve('network_error');
         }
       });
     });
+  }
+
+  private clearPendingOutbound(remotePeerId: string, closeConn = false): void {
+    const entry = this.pendingOutbound.get(remotePeerId);
+    if (!entry) return;
+    clearTimeout(entry.timer);
+    this.pendingOutbound.delete(remotePeerId);
+    if (closeConn) {
+      this.silentClosing.add(entry.conn);
+      try {
+        entry.conn.close();
+      } catch {
+        // Sessizce yoksay
+      }
+    }
   }
 
   private attachPeerListeners(peer: Peer): void {
@@ -145,8 +219,14 @@ export class PeerJsMeshTransport implements MeshTransport {
     });
 
     peer.on('error', (err: { type?: string; message?: string }) => {
-      // 'peer-unavailable' boş slot aramalarında normaldir; sessizce yoksay
-      if (err?.type === 'peer-unavailable') return;
+      // 'peer-unavailable' boş slot aramalarında normaldir; ilgili giden slotu serbest bırak
+      if (err?.type === 'peer-unavailable') {
+        const targetId = extractUnavailablePeerId(err.message);
+        if (targetId) {
+          this.clearPendingOutbound(targetId, true);
+        }
+        return;
+      }
       this.emitStatus('error', err?.message ?? err?.type ?? 'Ağ hatası');
     });
   }
@@ -157,23 +237,56 @@ export class PeerJsMeshTransport implements MeshTransport {
     if (this.openConnections.has(remotePeerId)) return;
     if (this.pendingOutbound.has(remotePeerId)) return;
 
-    this.pendingOutbound.add(remotePeerId);
     try {
       const conn = this.peer.connect(remotePeerId, {
         reliable: true,
         serialization: 'json',
       });
+      const timer = setTimeout(() => {
+        if (this.destroyed) return;
+        if (this.pendingOutbound.get(remotePeerId)?.conn === conn) {
+          this.clearPendingOutbound(remotePeerId, true);
+        }
+      }, this.outboundTimeoutMs);
+      this.pendingOutbound.set(remotePeerId, { conn, timer });
       this.wireConnection(conn, true);
     } catch {
-      this.pendingOutbound.delete(remotePeerId);
+      this.clearPendingOutbound(remotePeerId, false);
     }
+  }
+
+  private watchIceState(conn: DataConnection, remoteId: string): void {
+    const pc = (conn as unknown as { peerConnection?: RTCPeerConnection })
+      .peerConnection;
+    if (!pc || typeof pc.addEventListener !== 'function') return;
+
+    const onIceChange = () => {
+      if (this.destroyed) return;
+      const state = pc.iceConnectionState;
+      if (state === 'failed') {
+        this.failedIceCount++;
+        if (this.pendingOutbound.get(remoteId)?.conn === conn) {
+          this.clearPendingOutbound(remoteId, true);
+        }
+        if (this.openConnections.size === 0) {
+          this.emitStatus(
+            'connecting',
+            'ice_failed: Doğrudan bağlantı kurulamadı (VPN veya güvenlik duvarı engelliyor olabilir).',
+          );
+        }
+      }
+    };
+
+    pc.addEventListener('iceconnectionstatechange', onIceChange);
   }
 
   private wireConnection(conn: DataConnection, isOutbound: boolean): void {
     const remoteId = conn.peer;
 
+    this.watchIceState(conn, remoteId);
+
     const handleOpen = () => {
-      this.pendingOutbound.delete(remoteId);
+      this.clearPendingOutbound(remoteId, false);
       if (this.destroyed) {
         this.silentClosing.add(conn);
         conn.close();
@@ -206,13 +319,16 @@ export class PeerJsMeshTransport implements MeshTransport {
       }
 
       this.openConnections.set(remoteId, conn);
+      this.emitStatus('open');
       for (const cb of Array.from(this.peerConnectedCbs)) {
         cb(remoteId);
       }
     };
 
     const handleClose = () => {
-      this.pendingOutbound.delete(remoteId);
+      if (this.pendingOutbound.get(remoteId)?.conn === conn) {
+        this.clearPendingOutbound(remoteId, false);
+      }
       if (this.silentClosing.has(conn)) return;
       if (this.openConnections.get(remoteId) === conn) {
         this.openConnections.delete(remoteId);
@@ -249,9 +365,14 @@ export class PeerJsMeshTransport implements MeshTransport {
 
   private startProbeLoop(): void {
     if (this.probeTimer !== null) clearInterval(this.probeTimer);
+    this.fastProbeTickCount = 0;
     this.probeTimer = setInterval(() => {
       if (this.destroyed) return;
-      if (this.openConnections.size < 4) {
+      this.fastProbeTickCount++;
+      // Henüz hiç eş bağlı değilse her 3.5 sn'de dene; bağlıyken 3 tikte bir (~10.5 sn) eksik eşleri tara
+      if (this.openConnections.size === 0) {
+        this.probeAllSlots();
+      } else if (this.openConnections.size < 4 && this.fastProbeTickCount % 3 === 0) {
         this.probeAllSlots();
       }
     }, this.probeIntervalMs);
@@ -314,6 +435,16 @@ export class PeerJsMeshTransport implements MeshTransport {
       clearInterval(this.probeTimer);
       this.probeTimer = null;
     }
+    for (const entry of this.pendingOutbound.values()) {
+      clearTimeout(entry.timer);
+      this.silentClosing.add(entry.conn);
+      try {
+        entry.conn.close();
+      } catch {
+        // Yoksay
+      }
+    }
+    this.pendingOutbound.clear();
     for (const conn of this.openConnections.values()) {
       this.silentClosing.add(conn);
       try {
@@ -323,7 +454,6 @@ export class PeerJsMeshTransport implements MeshTransport {
       }
     }
     this.openConnections.clear();
-    this.pendingOutbound.clear();
     if (this.peer) {
       try {
         this.peer.destroy();

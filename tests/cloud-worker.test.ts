@@ -12,6 +12,7 @@ import {
 import {
   CloudSyncClient,
   MemoryMatchStore,
+  fetchCloudTurnIceServers,
   formatProviderShortLabel,
   probeProvider,
   resolveProviderCandidateUrl,
@@ -631,5 +632,33 @@ describe('Cloudflare Worker + D1 — Hesap, Kayıt Parolası, Şifre Yönetimi v
     expect(getRoomUniformCloudProvider(sameProviderRoom)).toBe(
       'https://colokey101-api.velitegin.workers.dev',
     );
+  });
+
+  it('Worker /api/turn ucu kimlik doğrulaması ister ve TURN sırrı yoksa boş liste döner', async () => {
+    const { fetchFn } = createTestHarness();
+    const unauth = await fetchFn('https://api.example.test/api/turn', {
+      method: 'GET',
+    });
+    expect(unauth.status).toBe(401);
+
+    const client = new CloudSyncClient({
+      baseUrl: 'https://api.example.test',
+      fetchFn,
+      storage: makeMemoryKv(),
+    });
+    const reg = await client.register({
+      username: 'TurnTester',
+      password: '1234',
+      registerSecret: 'bizim-grup-2026',
+    });
+    expect(reg.ok).toBe(true);
+    if (!reg.ok) return;
+
+    const servers = await fetchCloudTurnIceServers(
+      'https://api.example.test',
+      reg.session.token,
+      fetchFn as unknown as typeof fetch,
+    );
+    expect(servers).toEqual([]);
   });
 });

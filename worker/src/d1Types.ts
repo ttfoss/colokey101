@@ -27,4 +27,8 @@ export interface WorkerEnv {
   readonly AUTH_SECRET?: string;
   /** Yönetici şifre sıfırlama gizli anahtarı */
   readonly ADMIN_SECRET?: string;
+  /** Opsiyonel Cloudflare Calls TURN token ID (aylık 1 TB ücretsiz aktarıcı için) */
+  readonly CF_TURN_TOKEN_ID?: string;
+  /** Opsiyonel Cloudflare Calls TURN API token */
+  readonly CF_TURN_API_TOKEN?: string;
 }

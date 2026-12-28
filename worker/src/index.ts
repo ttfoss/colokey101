@@ -671,6 +671,39 @@ export async function handleWorkerRequest(
     });
   }
 
+  // 10) Opsiyonel Cloudflare Calls TURN ICE Sunucuları (VPN / CGNAT / katı ağlar için)
+  if (request.method === 'GET' && path === '/api/turn') {
+    const tokenId = env.CF_TURN_TOKEN_ID?.trim() ?? '';
+    const apiToken = env.CF_TURN_API_TOKEN?.trim() ?? '';
+    if (!tokenId || !apiToken) {
+      return jsonResponse({ ok: true, iceServers: [] });
+    }
+    try {
+      const cfRes = await fetch(
+        `https://rtc.live.cloudflare.com/v1/turn/keys/${encodeURIComponent(tokenId)}/credentials/generate-ice-servers`,
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${apiToken}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ ttl: 86400 }),
+        },
+      );
+      if (!cfRes.ok) {
+        return jsonResponse({ ok: true, iceServers: [] });
+      }
+      const cfData = (await cfRes.json()) as {
+        iceServers?: unknown;
+      };
+      const raw = cfData.iceServers;
+      const list = Array.isArray(raw) ? raw : raw ? [raw] : [];
+      return jsonResponse({ ok: true, iceServers: list });
+    } catch {
+      return jsonResponse({ ok: true, iceServers: [] });
+    }
+  }
+
   return jsonResponse({ ok: false, error: 'Uç nokta bulunamadı.' }, 404);
 }
 

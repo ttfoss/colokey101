@@ -17,9 +17,11 @@ import {
   scanRackPairsInOrder,
 } from '../src/ui/rackLogic';
 import {
+  DEFAULT_STUN_ICE_SERVERS,
   InMemoryMeshHub,
   RoomNode,
   computeEffectiveMediaPosition,
+  extractUnavailablePeerId,
 } from '../src/net';
 import {
   MemoryMatchStore,
@@ -569,7 +571,30 @@ describe('YouTube Gömülü Oynatıcı URL Çözümleme ve Canlı Senkron', () =
     await new Promise((r) => setTimeout(r, 20));
     expect(node2.getMediaStates().has('player-veli')).toBe(false);
 
+    // Yalnızca oynatma listesi (listId) yayını da iletilir
+    node1.publishMediaState({
+      videoId: null,
+      listId: 'PL98765',
+      playbackState: 'playing',
+      positionSec: 0,
+      updatedAtMs: 140_000,
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(node2.getMediaStates().get('player-veli')).toMatchObject({
+      videoId: null,
+      listId: 'PL98765',
+    });
+
     node1.destroy();
     node2.destroy();
+  });
+
+  it('PeerJS peer-unavailable hata ayıklama ve çoklu STUN yapılandırması doğru çalışır', () => {
+    expect(
+      extractUnavailablePeerId('Could not connect to peer okey101v1-99ETSC-s0'),
+    ).toBe('okey101v1-99ETSC-s0');
+    expect(extractUnavailablePeerId('Network error')).toBeNull();
+    expect(extractUnavailablePeerId(undefined)).toBeNull();
+    expect(DEFAULT_STUN_ICE_SERVERS.length).toBeGreaterThanOrEqual(4);
   });
 });
