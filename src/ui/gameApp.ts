@@ -2508,9 +2508,6 @@ self.onmessage = (e) => {
       size: 'center',
     });
 
-    centerTiles.appendChild(deckBtn);
-    centerTiles.appendChild(indicatorEl);
-
     const ytBtn = document.createElement('button');
     ytBtn.type = 'button';
     ytBtn.className = `center-yt-btn${ytPopup.isOpen() || ytPopup.isPlaying() ? ' center-yt-btn--active' : ''}`;
@@ -2521,7 +2518,10 @@ self.onmessage = (e) => {
       e.stopPropagation();
       ytPopup.toggle();
     });
+
+    centerTiles.appendChild(deckBtn);
     centerTiles.appendChild(ytBtn);
+    centerTiles.appendChild(indicatorEl);
 
     center.appendChild(centerTiles);
 
