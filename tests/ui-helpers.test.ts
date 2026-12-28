@@ -16,6 +16,16 @@ import {
   scanRackMeldsInOrder,
   scanRackPairsInOrder,
 } from '../src/ui/rackLogic';
+import {
+  InMemoryMeshHub,
+  RoomNode,
+  computeEffectiveMediaPosition,
+} from '../src/net';
+import {
+  MemoryMatchStore,
+  MemoryRoomSnapshotStore,
+  PlayerProfile,
+} from '../src/storage';
 import { computeAutoFitTileSize } from '../src/ui/tableLayout';
 import { parseYouTubeEmbedUrl } from '../src/ui/youtubePopup';
 
@@ -398,18 +408,22 @@ describe('Istaka Soldan Sağa Per ve Çift Tarama ("Aç" Algılama)', () => {
   });
 });
 
-describe('YouTube Gömülü Oynatıcı URL Çözümleme', () => {
+describe('YouTube Gömülü Oynatıcı URL Çözümleme ve Canlı Senkron', () => {
   it('watch, youtu.be, shorts, music ve 11 karakterlik video ID biçimlerini tanır, geçersizleri reddeder', () => {
     expect(
       parseYouTubeEmbedUrl('https://www.youtube.com/watch?v=dQw4w9WgXcQ'),
     ).toEqual({
       embedUrl: 'https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?autoplay=1&rel=0',
       label: 'dQw4w9WgXcQ',
+      videoId: 'dQw4w9WgXcQ',
+      listId: null,
     });
 
     expect(parseYouTubeEmbedUrl('https://youtu.be/dQw4w9WgXcQ?t=42')).toEqual({
       embedUrl: 'https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?autoplay=1&rel=0',
       label: 'dQw4w9WgXcQ',
+      videoId: 'dQw4w9WgXcQ',
+      listId: null,
     });
 
     expect(
@@ -418,6 +432,8 @@ describe('YouTube Gömülü Oynatıcı URL Çözümleme', () => {
       embedUrl:
         'https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?autoplay=1&rel=0&list=PL12345',
       label: 'dQw4w9WgXcQ',
+      videoId: 'dQw4w9WgXcQ',
+      listId: 'PL12345',
     });
 
     expect(
@@ -425,14 +441,135 @@ describe('YouTube Gömülü Oynatıcı URL Çözümleme', () => {
     ).toEqual({
       embedUrl: 'https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?autoplay=1&rel=0',
       label: 'dQw4w9WgXcQ',
+      videoId: 'dQw4w9WgXcQ',
+      listId: null,
     });
 
     expect(parseYouTubeEmbedUrl('dQw4w9WgXcQ')).toEqual({
       embedUrl: 'https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?autoplay=1&rel=0',
       label: 'dQw4w9WgXcQ',
+      videoId: 'dQw4w9WgXcQ',
+      listId: null,
     });
 
     expect(parseYouTubeEmbedUrl('https://example.com/watch?v=dQw4w9WgXcQ')).toBeNull();
     expect(parseYouTubeEmbedUrl('gecersiz')).toBeNull();
+  });
+
+  it('PeerJS odasında canlı medya yayını oyun durumunu bozmadan diğer eşlere ve sonradan katılanlara iletilir', async () => {
+    expect(
+      computeEffectiveMediaPosition(
+        {
+          hostPlayerId: 'p1',
+          hostDisplayName: 'Veli',
+          videoId: 'dQw4w9WgXcQ',
+          listId: null,
+          playbackState: 'playing',
+          positionSec: 30,
+          updatedAtMs: 10_000,
+        },
+        15_500,
+      ),
+    ).toBeCloseTo(35.5, 2);
+
+    expect(
+      computeEffectiveMediaPosition(
+        {
+          hostPlayerId: 'p1',
+          hostDisplayName: 'Veli',
+          videoId: 'dQw4w9WgXcQ',
+          listId: null,
+          playbackState: 'paused',
+          positionSec: 30,
+          updatedAtMs: 10_000,
+        },
+        25_000,
+      ),
+    ).toBe(30);
+
+    const hub = new InMemoryMeshHub();
+    const p1: PlayerProfile = {
+      playerId: 'player-veli',
+      displayName: 'Veli',
+      createdAt: '2026-12-28T00:00:00.000Z',
+      nameChosen: true,
+    };
+    const p2: PlayerProfile = {
+      playerId: 'player-sema',
+      displayName: 'Sema',
+      createdAt: '2026-12-28T00:00:00.000Z',
+      nameChosen: true,
+    };
+
+    const node1 = new RoomNode({
+      roomCode: 'YT1234',
+      profile: p1,
+      isCreator: true,
+      transport: hub.createTransport('YT1234', 0),
+      snapshotStore: new MemoryRoomSnapshotStore(),
+      matchStore: new MemoryMatchStore(),
+    });
+    await node1.start();
+
+    const stateBefore = JSON.stringify(node1.getState());
+    // Veli yayını başlatır (henüz Sema bağlanmadan önce!)
+    node1.publishMediaState({
+      videoId: 'dQw4w9WgXcQ',
+      listId: null,
+      playbackState: 'playing',
+      positionSec: 42,
+      updatedAtMs: 100_000,
+    });
+    // Oyun durumu kesinlikle değişmemeli
+    expect(JSON.stringify(node1.getState())).toBe(stateBefore);
+
+    // Sema odaya sonradan bağlanır -> mevcut aktif yayını otomatik alır!
+    const node2 = new RoomNode({
+      roomCode: 'YT1234',
+      profile: p2,
+      isCreator: false,
+      transport: hub.createTransport('YT1234', 1),
+      snapshotStore: new MemoryRoomSnapshotStore(),
+      matchStore: new MemoryMatchStore(),
+    });
+    await node2.start();
+    await new Promise((r) => setTimeout(r, 30));
+
+    expect(node2.getMediaStates().get('player-veli')).toMatchObject({
+      hostPlayerId: 'player-veli',
+      hostDisplayName: 'Veli',
+      videoId: 'dQw4w9WgXcQ',
+      playbackState: 'playing',
+      positionSec: 42,
+    });
+
+    // Veli duraklatıp sarınca Sema anlık güncellemeyi alır
+    node1.publishMediaState({
+      videoId: 'dQw4w9WgXcQ',
+      listId: null,
+      playbackState: 'paused',
+      positionSec: 95,
+      updatedAtMs: 120_000,
+    });
+    await new Promise((r) => setTimeout(r, 20));
+
+    expect(node2.getMediaStates().get('player-veli')).toMatchObject({
+      playbackState: 'paused',
+      positionSec: 95,
+    });
+
+    // Veli yayını kapatınca Sema'nın listesinden silinir
+    node1.publishMediaState({
+      videoId: null,
+      listId: null,
+      playbackState: 'paused',
+      positionSec: 0,
+      updatedAtMs: 130_000,
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(node2.getMediaStates().has('player-veli')).toBe(false);
+
+    node1.destroy();
+    node2.destroy();
   });
 });

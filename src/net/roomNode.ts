@@ -30,6 +30,7 @@ import { MeshTransport, TransportStatus, normalizeRoomCode } from './transport';
 import {
   BotContinueVote,
   DeviceType,
+  MediaBroadcastState,
   NetMessage,
   PeerDescriptor,
   ReplicatedRoomEnvelope,
@@ -175,6 +176,20 @@ export function formatRoomSeatDisplayName(
   return shortHash ? `${baseName}-${shortHash}` : baseName;
 }
 
+/**
+ * Canlı senkron medya yayınında geçen süreyi hesaba katarak o anki hedef saniyeyi döndürür.
+ */
+export function computeEffectiveMediaPosition(
+  state: MediaBroadcastState,
+  nowMs: number,
+): number {
+  if (state.playbackState === 'playing') {
+    const elapsedSec = Math.max(0, (nowMs - state.updatedAtMs) / 1000);
+    return Math.max(0, state.positionSec + elapsedSec);
+  }
+  return Math.max(0, state.positionSec);
+}
+
 function createBotSeat(seat: SeatIndex, bot: BotCharacter): SeatSlotState {
   return {
     seat,
@@ -292,6 +307,9 @@ export class RoomNode {
 
   private readonly listeners = new Set<() => void>();
   private readonly matchSyncListeners = new Set<(added: number) => void>();
+  private readonly mediaListeners = new Set<() => void>();
+  private readonly peerMediaStates = new Map<string, MediaBroadcastState>();
+  private myMediaState: MediaBroadcastState | null = null;
   private transportStatus: TransportStatus = 'idle';
 
   constructor(options: RoomNodeOptions) {
@@ -404,6 +422,42 @@ export class RoomNode {
   onMatchRecordsSynced(cb: (added: number) => void): () => void {
     this.matchSyncListeners.add(cb);
     return () => this.matchSyncListeners.delete(cb);
+  }
+
+  subscribeMedia(cb: () => void): () => void {
+    this.mediaListeners.add(cb);
+    return () => this.mediaListeners.delete(cb);
+  }
+
+  getMediaStates(): ReadonlyMap<string, MediaBroadcastState> {
+    return this.peerMediaStates;
+  }
+
+  /**
+   * Oyun durumundan tamamen bağımsız hafif canlı YouTube senkron yayını gönderir.
+   */
+  publishMediaState(
+    payload: Omit<MediaBroadcastState, 'hostPlayerId' | 'hostDisplayName'>,
+  ): void {
+    if (this.destroyed) return;
+    const state: MediaBroadcastState = {
+      ...payload,
+      hostPlayerId: this.profile.playerId,
+      hostDisplayName: this.profile.displayName,
+    };
+    if (state.videoId) {
+      this.myMediaState = state;
+      this.peerMediaStates.set(state.hostPlayerId, state);
+    } else {
+      this.myMediaState = null;
+      this.peerMediaStates.delete(state.hostPlayerId);
+    }
+    this.transport.broadcast({ type: 'media_sync', state });
+    this.emitMediaChange();
+  }
+
+  private emitMediaChange(): void {
+    for (const cb of Array.from(this.mediaListeners)) cb();
   }
 
   private emitChange(): void {
@@ -687,6 +741,12 @@ export class RoomNode {
     if (this.enableMatchArchiveSync) {
       void this.matchSync.onPeerConnected(remotePeerId);
     }
+    if (this.myMediaState && this.myMediaState.videoId) {
+      this.transport.send(remotePeerId, {
+        type: 'media_sync',
+        state: this.myMediaState,
+      });
+    }
     this.emitChange();
   }
 
@@ -718,6 +778,14 @@ export class RoomNode {
 
     const st = this.getState();
     const disconnectedPlayerId = desc?.playerId ?? null;
+
+    if (
+      disconnectedPlayerId &&
+      this.peerMediaStates.has(disconnectedPlayerId)
+    ) {
+      this.peerMediaStates.delete(disconnectedPlayerId);
+      this.emitMediaChange();
+    }
 
     if (
       st &&
@@ -787,6 +855,19 @@ export class RoomNode {
       msg.type === 'match_sync_records'
     ) {
       void this.matchSync.handleMessage(remotePeerId, msg);
+      return;
+    }
+
+    if (msg.type === 'media_sync') {
+      const s = msg.state;
+      if (s && typeof s.hostPlayerId === 'string') {
+        if (s.videoId) {
+          this.peerMediaStates.set(s.hostPlayerId, s);
+        } else {
+          this.peerMediaStates.delete(s.hostPlayerId);
+        }
+        this.emitMediaChange();
+      }
       return;
     }
 

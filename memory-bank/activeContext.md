@@ -13,7 +13,17 @@
   - Her bulut sağlayıcı cihazda kendi izole `IndexedDB` deposunu (`okey_101_cloud_<hash>`) kullanır; bulut + P2P veya farklı sağlayıcıların karıştığı odalar otomatik sıralamasız (`Isınma`) oynanır.
 - **Worker (`worker/`):** Artımlı `since` eşitleme (`WHERE created_at >= ?`) eklendi; `PBKDF2-SHA256`, `HMAC-SHA256`, şifre değiştirme, yönetici sıfırlama ve `verifyMatchRecordIntegrity` doğrulaması aktif.
 - **Açık Kaynak & Belgeleme:** `LICENSE` (**GNU GPLv3**) ve `@sematurkoz` + `@velitegin` (`ttfoss`) atıflı [README.md](file:///home/velitegin/.antigravity/README.md) eklendi; eski Fedora notu `~/fedora-notlari.md` olarak korundu.
-- **Doğrulama:** **11 test dosyasında 93 test yeşil**, `tsc --noEmit` (worker dahil) ve `vite build` hatasız.
+- **Doğrulama:** **11 test dosyasında 95 test yeşil**, `tsc --noEmit` (worker dahil) ve `vite build` hatasız.
+
+## Oyun İçi Yüzen YouTube Penceresi & Seviye 2 Canlı Senkron İzleme
+- **Kalıcı Medya Katmanı (`src/ui/youtubePopup.ts`, `src/ui/gameApp.ts`, `src/ui/styles.css`):**
+  - `stage-media-layer`, `tableLayer` ve `rackLayer`'dan ayrı kalıcı bir kardeş katman olarak bağlanır; bot/uzak hamlelerde YouTube oynatıcısı asla yenilenmez.
+  - Pencere üst çubuğunda kompakt **Kalan Taş Sayısı** (tıklanınca desteden taş çeker), renk körü uyumlu mini **Gösterge**, alt alta **`Açma` / `Çift` barajları**, açılır-kapanır **`🔗` link çubuğu** (video yüklenince otomatik kapanır), küçültme (aynı genişlikte `38px` çubuk) ve 8 kenar/köşe görünmez yeniden boyutlandırma tutamaçları yer alır.
+- **YouTube IFrame API + Hızlı Kapanan Özel Kontrol Çubuğu (`controls=0`):**
+  - Resmi YouTube IFrame Player API (`controls: 0`) tembel yüklenir; oynatıcı altındaki 30px `.yt-controls` çubuğu (`⏯`, zaman çubuğu, `dd:ss / dd:ss`, sessiz ve bağımsız ses kaydırıcısı) imleç ayrılınca `0.18s` içinde hızlıca gizlenir.
+- **Seviye 2 Canlı Senkron İzleme (`src/net/types.ts`, `src/net/roomNode.ts`):**
+  - `RoomState` ve `stateHash`'e dokunmayan bant dışı PeerJS `media_sync` mesajlarıyla odaya yayın yapılır (sonradan katılanlara mevcut yayın anında iletilir, kopunca temizlenir).
+  - Video açan oyuncunun rakip ıstakasındaki isminin yanında tıklanabilir **`▶`** rozeti görünür; tıklanınca `Senkron: <Ad>` modunda canlı takip başlar (video değişimi, oynat/duraklat, ileri-geri sarma ve 4 sn heartbeat ile `> 1.8 sn` kayma/reklam düzeltmesi). Kendi linkini yapıştırma veya oynat/duraklat/sarma eylemi izleyiciyi temiz biçimde bağımsız yayına geçirir.
 
 ## Aşama 5 Kapanış Özeti
 - **Proje Adı, Modlar ve 3 Özel Bot Karakteri (`src/config/`):**

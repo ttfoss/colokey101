@@ -141,6 +141,17 @@ export type RoomCommand =
       readonly creditMode: TakeoverCreditMode;
     };
 
+export interface MediaBroadcastState {
+  readonly hostPlayerId: string;
+  readonly hostDisplayName: string;
+  /** null ise oyuncu yayını kapattı demektir. */
+  readonly videoId: string | null;
+  readonly listId: string | null;
+  readonly playbackState: 'playing' | 'paused';
+  readonly positionSec: number;
+  readonly updatedAtMs: number;
+}
+
 export interface RoomCommandResult {
   readonly ok: boolean;
   readonly error?: string;
@@ -229,4 +240,8 @@ export type NetMessage =
   | {
       readonly type: 'match_sync_records';
       readonly records: readonly MatchRecord[];
+    }
+  | {
+      readonly type: 'media_sync';
+      readonly state: MediaBroadcastState;
     };

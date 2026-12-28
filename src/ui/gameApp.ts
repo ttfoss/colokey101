@@ -203,6 +203,10 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
         dispatchHumanDraw('deck');
       }
     },
+    onPublishMedia: (payload) => {
+      roomNode?.publishMediaState(payload);
+    },
+    onNotify: (msg) => showNotice(msg),
     onStateChange: () => {
       if (screen === 'game' && mountedScreenMode === 'game') {
         renderTableLayer();
@@ -373,6 +377,7 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
   let roomNode: RoomNode | null = null;
   let roomUnsub: (() => void) | null = null;
   let roomSyncUnsub: (() => void) | null = null;
+  let roomMediaUnsub: (() => void) | null = null;
   let connectingRoomCode: string | null = null;
   let lastMpHandNumber: number | null = null;
   let lastMpHandSignature = '';
@@ -689,6 +694,10 @@ self.onmessage = (e) => {
       roomSyncUnsub();
       roomSyncUnsub = null;
     }
+    if (roomMediaUnsub) {
+      roomMediaUnsub();
+      roomMediaUnsub = null;
+    }
     if (roomNode) {
       roomNode.destroy();
       roomNode = null;
@@ -809,6 +818,12 @@ self.onmessage = (e) => {
     roomSyncUnsub = node.onMatchRecordsSynced((added) => {
       refreshMatchCount();
       showNotice(`${added} maç kaydı eşler arası senkronize edildi.`);
+    });
+    roomMediaUnsub = node.subscribeMedia(() => {
+      ytPopup.handleRemoteMediaStates(node.getMediaStates());
+      if (screen === 'game' && mountedScreenMode === 'game') {
+        renderTableLayer();
+      }
     });
 
     render();
@@ -1676,6 +1691,31 @@ self.onmessage = (e) => {
       <span class="opp-rack__count" title="Elindeki taş sayısı">${count}</span>
       ${isStarter ? `<span class="opp-rack__dice" title="Eli başlatan">${DICE_SVG}</span>` : ''}
     `;
+
+    const seatPlayerId = rs?.seats[seat].activePlayerId ?? null;
+    const remoteMedia =
+      seatPlayerId && roomNode
+        ? roomNode.getMediaStates().get(seatPlayerId)
+        : undefined;
+    if (remoteMedia && (remoteMedia.videoId || remoteMedia.listId)) {
+      const isFollowing = ytPopup.getFollowingHostId() === seatPlayerId;
+      const watchBtn = document.createElement('button');
+      watchBtn.type = 'button';
+      watchBtn.className = `opp-rack__watch-btn${isFollowing ? ' opp-rack__watch-btn--active' : ''}`;
+      watchBtn.title = isFollowing
+        ? `${getSeatName(seat)} ile senkron izleniyor`
+        : `${getSeatName(seat)} ile birlikte izle`;
+      watchBtn.setAttribute(
+        'aria-label',
+        `${getSeatName(seat)} ile birlikte izle`,
+      );
+      watchBtn.textContent = '▶';
+      watchBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        ytPopup.followRemote(remoteMedia);
+      });
+      label.appendChild(watchBtn);
+    }
 
     strip.appendChild(label);
     return strip;
