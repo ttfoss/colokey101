@@ -19,6 +19,8 @@ export interface RenderSettingsModalParams {
   readonly config: RuleConfig;
   readonly prefs: UiPreferences;
   readonly locked: boolean;
+  readonly advancedOpen: boolean;
+  readonly onToggleAdvanced: () => void;
   readonly onConfigChange: (next: RuleConfig) => void;
   readonly onPrefsChange: (next: UiPreferences) => void;
   readonly onClose: () => void;
@@ -27,10 +29,9 @@ export interface RenderSettingsModalParams {
 
 /**
  * Madde 24 Ayar Ekranı:
- * - Maç öncesi tüm kurallar ve puanlar değiştirilebilir, adla kaydedilip
- *   JSON olarak dışa/içe aktarılabilir, standarda dönülebilir.
+ * - Temel 12 çarpan/puan ayarı 4x3 düzenli ızgarada gösterilir.
+ * - Altında ortalı "Gelişmiş Ayarlar" düğmesi açıldığında aynı 12'lik alanı kaplar.
  * - Oyun başlayınca kurallar kilitlenir (yalnızca harf/sembol ve ses değişebilir).
- * - Otomatik sıralama dışı yoktur; Kapışma (sıralamalı) / Isınma (sıralamasız) elle seçilir.
  */
 export function renderSettingsModal(
   params: RenderSettingsModalParams,
@@ -39,6 +40,8 @@ export function renderSettingsModal(
     config,
     prefs,
     locked,
+    advancedOpen,
+    onToggleAdvanced,
     onConfigChange,
     onPrefsChange,
     onClose,
@@ -116,16 +119,24 @@ export function renderSettingsModal(
   prefBox.appendChild(prefRow);
   card.appendChild(prefBox);
 
-  // --- Kural & Puan Alanları ---
+  // --- Kural & Puan Alanları (4x3 = 12 Temel Ayar + Aynı Alanda Gelişmiş Ayarlar) ---
   const rulesBox = document.createElement('div');
-  rulesBox.className = 'settings-section';
+  rulesBox.className = 'settings-section settings-section--rules';
 
-  rulesBox.innerHTML = `<div class="settings-section__title">101 Okey Kuralları ve Puanları</div>`;
+  const sectionTitle = document.createElement('div');
+  sectionTitle.className = 'settings-section__title';
+  sectionTitle.textContent = advancedOpen
+    ? 'Gelişmiş Ayarlar'
+    : '101 Okey Puan ve Ceza Çarpanları';
+  rulesBox.appendChild(sectionTitle);
+
+  const primaryArea = document.createElement('div');
+  primaryArea.className = 'settings-primary-area';
 
   const grid = document.createElement('div');
-  grid.className = 'settings-grid';
+  grid.className = `settings-grid settings-grid--4x3${advancedOpen ? ' is-masked' : ''}`;
 
-  const addStepperField = (
+  const createStepperField = (
     labelText: string,
     value: number,
     min: number,
@@ -133,7 +144,7 @@ export function renderSettingsModal(
     step: number,
     onChange: (v: number) => void,
     formatValue: (v: number) => string = (v) => String(v),
-  ) => {
+  ): HTMLDivElement => {
     const box = document.createElement('div');
     box.className = 'settings-field settings-field--stepper';
     const lbl = document.createElement('span');
@@ -169,14 +180,14 @@ export function renderSettingsModal(
     ctrl.appendChild(plusBtn);
     box.appendChild(lbl);
     box.appendChild(ctrl);
-    grid.appendChild(box);
+    return box;
   };
 
-  const addToggleField = (
+  const createToggleField = (
     labelText: string,
     checked: boolean,
     onChange: (v: boolean) => void,
-  ) => {
+  ): HTMLLabelElement => {
     const field = document.createElement('label');
     field.className = 'settings-field settings-field--toggle';
     const cb = document.createElement('input');
@@ -188,7 +199,7 @@ export function renderSettingsModal(
     span.textContent = labelText;
     field.appendChild(cb);
     field.appendChild(span);
-    grid.appendChild(field);
+    return field;
   };
 
   const update101 = (patch: Partial<Okey101RuleConfig>) => {
@@ -199,84 +210,216 @@ export function renderSettingsModal(
   };
   const c = config.okey101;
   const fmtMult = (v: number) => `×${v}`;
+  const fmtPickupMult = (v: number) => (v <= 0 ? 'Kapalı' : `×${v}`);
   const fmtPenalty = (v: number) => (v === 0 ? 'Kapalı' : String(v));
 
-  addToggleField('Kapışma modu (Sıralamaya dahil)', isRanked, (v) => {
-    update101({ ranked: v });
-  });
-  addStepperField('Toplam el sayısı', c.totalHands, 1, 21, 1, (v) =>
-    update101({ totalHands: v }),
+  const effectiveMeldPickup = c.discardTenFoldPenaltyEnabled
+    ? c.discardPickupMeldMultiplier
+    : 0;
+  const effectivePairPickup = c.discardTenFoldPenaltyEnabled
+    ? c.discardPickupPairMultiplier
+    : 0;
+
+  // Satır 1 (4)
+  grid.appendChild(
+    createStepperField('Toplam el sayısı', c.totalHands, 1, 21, 1, (v) =>
+      update101({ totalHands: v }),
+    ),
   );
-  addStepperField('Bitiş ödülü', c.winScore, -PENALTY_MAX, 0, PENALTY_STEP, (v) =>
-    update101({ winScore: v }),
+  grid.appendChild(
+    createStepperField(
+      'Bitiş ödülü',
+      c.winScore,
+      -PENALTY_MAX,
+      0,
+      PENALTY_STEP,
+      (v) => update101({ winScore: v }),
+    ),
   );
-  addStepperField('Açmama puanı', c.unopenedScore, 0, PENALTY_MAX, PENALTY_STEP, (v) =>
-    update101({ unopenedScore: v }),
+  grid.appendChild(
+    createStepperField(
+      'Açmama puanı',
+      c.unopenedScore,
+      0,
+      PENALTY_MAX,
+      PENALTY_STEP,
+      (v) => update101({ unopenedScore: v }),
+    ),
   );
-  addStepperField(
-    'Elde kalan okey puanı',
-    c.remainingOkeyScore,
-    0,
-    PENALTY_MAX,
-    PENALTY_STEP,
-    (v) => update101({ remainingOkeyScore: v }),
-  );
-  addStepperField('Çift açan çarpanı', c.pairOpenMultiplier, 1, 8, 1, (v) =>
-    update101({ pairOpenMultiplier: v }), fmtMult,
-  );
-  addStepperField('Çiftle bitiş çarpanı', c.pairWinMultiplier, 1, 8, 1, (v) =>
-    update101({ pairWinMultiplier: v }), fmtMult,
-  );
-  addStepperField('Okeyle bitiş çarpanı', c.okeyWinMultiplier, 1, 8, 1, (v) =>
-    update101({ okeyWinMultiplier: v }), fmtMult,
-  );
-  addStepperField('Elden bitiş çarpanı', c.eldenWinMultiplier, 1, 8, 1, (v) =>
-    update101({ eldenWinMultiplier: v }), fmtMult,
-  );
-  addToggleField('Eşli oyun (0-2 vs 1-3)', c.paired, (v) =>
-    update101({ paired: v }),
-  );
-  addToggleField('Katlamalı baraj', c.katlamali, (v) =>
-    update101({ katlamali: v }),
-  );
-  addToggleField('12-13-1 serisi açık', c.allowWrap12131, (v) =>
-    update101({ allowWrap12131: v }),
-  );
-  addToggleField('Çift işleme açık', c.pairLayoffEnabled, (v) =>
-    update101({ pairLayoffEnabled: v }),
-  );
-  addToggleField('Yandan alınan taşta 10 kat / 20 kat cezası', c.discardTenFoldPenaltyEnabled, (v) =>
-    update101({ discardTenFoldPenaltyEnabled: v }),
-  );
-  addStepperField(
-    'İşlek taş atma cezası',
-    c.penaltiesEnabled ? c.discardIslekPenalty : 0,
-    0,
-    PENALTY_MAX,
-    PENALTY_STEP,
-    (v) => update101({ penaltiesEnabled: true, discardIslekPenalty: v }),
-    fmtPenalty,
-  );
-  addStepperField(
-    'Okey atma cezası',
-    c.penaltiesEnabled ? c.discardOkeyPenalty : 0,
-    0,
-    PENALTY_MAX,
-    PENALTY_STEP,
-    (v) => update101({ penaltiesEnabled: true, discardOkeyPenalty: v }),
-    fmtPenalty,
-  );
-  addStepperField(
-    'Okey çaldırma cezası',
-    c.penaltiesEnabled ? c.okeyStolenPenalty : 0,
-    0,
-    PENALTY_MAX,
-    PENALTY_STEP,
-    (v) => update101({ penaltiesEnabled: true, okeyStolenPenalty: v }),
-    fmtPenalty,
+  grid.appendChild(
+    createStepperField(
+      'Elde kalan okey puanı',
+      c.remainingOkeyScore,
+      0,
+      PENALTY_MAX,
+      PENALTY_STEP,
+      (v) => update101({ remainingOkeyScore: v }),
+    ),
   );
 
-  rulesBox.appendChild(grid);
+  // Satır 2 (4)
+  grid.appendChild(
+    createStepperField(
+      'Çift açan çarpanı',
+      c.pairOpenMultiplier,
+      1,
+      8,
+      1,
+      (v) => update101({ pairOpenMultiplier: v }),
+      fmtMult,
+    ),
+  );
+  grid.appendChild(
+    createStepperField(
+      'Çiftle bitiş çarpanı',
+      c.pairWinMultiplier,
+      1,
+      8,
+      1,
+      (v) => update101({ pairWinMultiplier: v }),
+      fmtMult,
+    ),
+  );
+  grid.appendChild(
+    createStepperField(
+      'Elden bitiş çarpanı',
+      c.eldenWinMultiplier,
+      1,
+      8,
+      1,
+      (v) => update101({ eldenWinMultiplier: v }),
+      fmtMult,
+    ),
+  );
+  grid.appendChild(
+    createStepperField(
+      'Yandan taş (seri)',
+      effectiveMeldPickup,
+      0,
+      50,
+      5,
+      (v) =>
+        update101({
+          discardTenFoldPenaltyEnabled: true,
+          discardPickupMeldMultiplier: v,
+        }),
+      fmtPickupMult,
+    ),
+  );
+
+  // Satır 3 (4)
+  grid.appendChild(
+    createStepperField(
+      'Yandan taş (çift)',
+      effectivePairPickup,
+      0,
+      50,
+      5,
+      (v) =>
+        update101({
+          discardTenFoldPenaltyEnabled: true,
+          discardPickupPairMultiplier: v,
+        }),
+      fmtPickupMult,
+    ),
+  );
+  grid.appendChild(
+    createStepperField(
+      'İşlek taş atma cezası',
+      c.penaltiesEnabled ? c.discardIslekPenalty : 0,
+      0,
+      PENALTY_MAX,
+      PENALTY_STEP,
+      (v) => update101({ penaltiesEnabled: true, discardIslekPenalty: v }),
+      fmtPenalty,
+    ),
+  );
+  grid.appendChild(
+    createStepperField(
+      'Okey atma cezası',
+      c.penaltiesEnabled ? c.discardOkeyPenalty : 0,
+      0,
+      PENALTY_MAX,
+      PENALTY_STEP,
+      (v) => update101({ penaltiesEnabled: true, discardOkeyPenalty: v }),
+      fmtPenalty,
+    ),
+  );
+  grid.appendChild(
+    createStepperField(
+      'Okey çaldırma cezası',
+      c.penaltiesEnabled ? c.okeyStolenPenalty : 0,
+      0,
+      PENALTY_MAX,
+      PENALTY_STEP,
+      (v) => update101({ penaltiesEnabled: true, okeyStolenPenalty: v }),
+      fmtPenalty,
+    ),
+  );
+
+  primaryArea.appendChild(grid);
+
+  // Gelişmiş Ayarlar (tam olarak 12'lik temel alanın üzerine oturur)
+  if (advancedOpen) {
+    const advPanel = document.createElement('div');
+    advPanel.className = 'settings-advanced-overlay';
+
+    const advGrid = document.createElement('div');
+    advGrid.className = 'settings-advanced-grid';
+
+    advGrid.appendChild(
+      createStepperField(
+        'Okeyle bitiş çarpanı',
+        c.okeyWinMultiplier,
+        1,
+        8,
+        1,
+        (v) => update101({ okeyWinMultiplier: v }),
+        fmtMult,
+      ),
+    );
+    advGrid.appendChild(
+      createToggleField('Katlamalı baraj', c.katlamali, (v) =>
+        update101({ katlamali: v }),
+      ),
+    );
+    advGrid.appendChild(
+      createToggleField('Çift işleme açık', c.pairLayoffEnabled, (v) =>
+        update101({ pairLayoffEnabled: v }),
+      ),
+    );
+    advGrid.appendChild(
+      createToggleField('12-13-1 serisi açık', c.allowWrap12131, (v) =>
+        update101({ allowWrap12131: v }),
+      ),
+    );
+    advGrid.appendChild(
+      createToggleField('Eşli oyun (0-2 vs 1-3)', c.paired, (v) =>
+        update101({ paired: v }),
+      ),
+    );
+    advGrid.appendChild(
+      createToggleField('Kapışma modu (Sıralamaya dahil)', isRanked, (v) =>
+        update101({ ranked: v }),
+      ),
+    );
+
+    advPanel.appendChild(advGrid);
+    primaryArea.appendChild(advPanel);
+  }
+
+  rulesBox.appendChild(primaryArea);
+
+  const advToggleRow = document.createElement('div');
+  advToggleRow.className = 'settings-advanced-toggle-row';
+  const advBtn = document.createElement('button');
+  advBtn.type = 'button';
+  advBtn.className = `btn${advancedOpen ? ' btn--primary' : ''} settings-advanced-btn`;
+  advBtn.textContent = advancedOpen ? 'Temel Ayarlara Dön' : 'Gelişmiş Ayarlar';
+  advBtn.addEventListener('click', onToggleAdvanced);
+  advToggleRow.appendChild(advBtn);
+  rulesBox.appendChild(advToggleRow);
+
   card.appendChild(rulesBox);
 
   // --- Kayıtlı Ayarlar ve JSON Dışa/İçe Aktarım (Madde 24) ---

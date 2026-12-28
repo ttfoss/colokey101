@@ -22,6 +22,10 @@ export interface Okey101RuleConfig {
   readonly discardIslekPenalty: number;
   readonly okeyStolenPenalty: number;
   readonly discardTenFoldPenaltyEnabled: boolean;
+  /** Yandan alınan taşla seri/grup açma veya masaya işleme çarpanı (0 = kapalı, standart 10) */
+  readonly discardPickupMeldMultiplier: number;
+  /** Yandan alınan taşla çift açma / çift ekleme çarpanı (0 = kapalı, standart 20) */
+  readonly discardPickupPairMultiplier: number;
   readonly pairOpenMultiplier: number;
   readonly pairWinMultiplier: number;
   readonly okeyWinMultiplier: number;
@@ -56,6 +60,8 @@ export const STANDARD_OKEY_101_CONFIG: Readonly<Okey101RuleConfig> =
     discardIslekPenalty: 101,
     okeyStolenPenalty: 101,
     discardTenFoldPenaltyEnabled: true,
+    discardPickupMeldMultiplier: 10,
+    discardPickupPairMultiplier: 20,
     pairOpenMultiplier: 2,
     pairWinMultiplier: 2,
     okeyWinMultiplier: 2,

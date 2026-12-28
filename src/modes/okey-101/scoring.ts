@@ -299,29 +299,34 @@ export function buildOkey101HandBreakdown(
         const okeyCount = hands[seat].filter((t) =>
           isRealOkey(t, okeySpec),
         ).length;
-        lines.push({
-          label:
-            okeyCount > 0
-              ? `Elde kalan taşlar (${okeyCount} okey dahil)`
-              : 'Elde kalan taşlar',
-          amount: fmtSigned(raw),
-        });
-        if (status === 'pairs') {
+        const baseLabel =
+          okeyCount > 0
+            ? `Elde kalan taşlar (${okeyCount} okey dahil)`
+            : 'Elde kalan taşlar';
+        if (status === 'pairs' && cfg.pairOpenMultiplier > 1 && raw > 0) {
+          const finalVal = raw * cfg.pairOpenMultiplier;
           lines.push({
-            label: `Çift açış çarpanı (×${cfg.pairOpenMultiplier})`,
-            amount: fmtSigned(raw * cfg.pairOpenMultiplier),
+            label: `${baseLabel} · Çift açtı (×${cfg.pairOpenMultiplier})`,
+            amount: `${raw} × ${cfg.pairOpenMultiplier} = ${fmtSigned(finalVal)}`,
+          });
+        } else {
+          lines.push({
+            label: baseLabel,
+            amount: fmtSigned(raw),
           });
         }
       }
     } else if (seat === winnerSeat) {
-      lines.push({
-        label: 'El bitiş ödülü',
-        amount: fmtSigned(cfg.winScore),
-      });
       if (finishMult > 1) {
+        const finalVal = cfg.winScore * finishMult;
         lines.push({
-          label: `Bitiş çarpanı (${multReasons.join(', ')})`,
-          amount: `×${finishMult} = ${fmtSigned(cfg.winScore * finishMult)}`,
+          label: `El bitiş ödülü (${multReasons.join(', ')})`,
+          amount: `${cfg.winScore} × ${finishMult} = ${fmtSigned(finalVal)}`,
+        });
+      } else {
+        lines.push({
+          label: 'El bitiş ödülü',
+          amount: fmtSigned(cfg.winScore),
         });
       }
     } else if (winnerPartner !== null && seat === winnerPartner) {
@@ -330,14 +335,16 @@ export function buildOkey101HandBreakdown(
         amount: '0',
       });
     } else if (status === 'none') {
-      lines.push({
-        label: 'Açmadı',
-        amount: fmtSigned(cfg.unopenedScore),
-      });
       if (finishMult > 1) {
+        const finalVal = cfg.unopenedScore * finishMult;
         lines.push({
-          label: `Bitiş çarpanı (${multReasons.join(', ')})`,
-          amount: `×${finishMult} = ${fmtSigned(cfg.unopenedScore * finishMult)}`,
+          label: `Açmadı (${multReasons.join(', ')})`,
+          amount: `${cfg.unopenedScore} × ${finishMult} = ${fmtSigned(finalVal)}`,
+        });
+      } else {
+        lines.push({
+          label: 'Açmadı',
+          amount: fmtSigned(cfg.unopenedScore),
         });
       }
     } else {
@@ -345,16 +352,13 @@ export function buildOkey101HandBreakdown(
       const okeyCount = hands[seat].filter((t) =>
         isRealOkey(t, okeySpec),
       ).length;
-      lines.push({
-        label:
-          okeyCount > 0
-            ? `Elde kalan taşlar (${okeyCount} okey dahil)`
-            : 'Elde kalan taşlar',
-        amount: fmtSigned(raw),
-      });
+      const baseLabel =
+        okeyCount > 0
+          ? `Elde kalan taşlar (${okeyCount} okey dahil)`
+          : 'Elde kalan taşlar';
       let totalMult = 1;
       const parts: string[] = [];
-      if (status === 'pairs') {
+      if (status === 'pairs' && cfg.pairOpenMultiplier > 1) {
         totalMult *= cfg.pairOpenMultiplier;
         parts.push(`Çift açtı ×${cfg.pairOpenMultiplier}`);
       }
@@ -362,10 +366,16 @@ export function buildOkey101HandBreakdown(
         totalMult *= finishMult;
         parts.push(...multReasons);
       }
-      if (totalMult > 1) {
+      if (totalMult > 1 && raw > 0) {
+        const finalVal = raw * totalMult;
         lines.push({
-          label: `Çarpan (${parts.join(', ')})`,
-          amount: `×${totalMult} = ${fmtSigned(raw * totalMult)}`,
+          label: `${baseLabel} (${parts.join(', ')})`,
+          amount: `${raw} × ${totalMult} = ${fmtSigned(finalVal)}`,
+        });
+      } else {
+        lines.push({
+          label: baseLabel,
+          amount: fmtSigned(raw),
         });
       }
     }

@@ -453,8 +453,15 @@ function estimateDiscardPenaltyRisk(
 
   const num = r.number;
 
-  // 10 kat kuralı kapalıysa yalnızca işlek taş sabit ceza riski taşır
-  if (!cfg.discardTenFoldPenaltyEnabled) {
+  const meldMult = cfg.discardTenFoldPenaltyEnabled
+    ? Math.max(0, cfg.discardPickupMeldMultiplier ?? 10)
+    : 0;
+  const pairMult = cfg.discardTenFoldPenaltyEnabled
+    ? Math.max(0, cfg.discardPickupPairMultiplier ?? 20)
+    : 0;
+
+  // Yandan taş çarpanları kapalıysa yalnızca işlek taş sabit ceza riski taşır
+  if (meldMult === 0 && pairMult === 0) {
     return isIslek ? cfg.discardIslekPenalty : 0;
   }
 

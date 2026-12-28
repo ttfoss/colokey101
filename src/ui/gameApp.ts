@@ -192,6 +192,7 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
   let meldPanelSeat: SeatIndex | null = null;
   let activeModal: ActiveModal =
     !profile.nameChosen && !quickStartParam ? 'first-name' : null;
+  let settingsAdvancedOpen = false;
   let openModalMode: 'melds' | 'pairs' = 'melds';
   let uncheckedOpenIds = new Set<string>();
   let ambiguousLayoff: AmbiguousLayoffState | null = null;
@@ -1371,7 +1372,8 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
     label.innerHTML = `
       ${isActive ? '<span class="opp-rack__arrow">▶</span>' : ''}
       <span>${getSeatName(seat)}${isDisconnected ? ' (Koptu)' : ''}</span>
-      <span class="opp-rack__count">${count}</span>
+      <span class="opp-rack__score" title="Oda puanı">${m.scores[seat]}p</span>
+      <span class="opp-rack__count" title="Elindeki taş sayısı">${count}</span>
       ${isStarter ? `<span class="opp-rack__dice" title="Eli başlatan">${DICE_SVG}</span>` : ''}
     `;
 
@@ -2101,6 +2103,7 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
       render();
     });
     addItem('Ayarlar', 'Kilitli', () => {
+      settingsAdvancedOpen = false;
       activeModal = 'settings';
       render();
     });
@@ -2268,7 +2271,8 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
     selfTag.innerHTML = `
       ${isMyTurn ? '<span class="self-rack-tag__arrow">▶</span>' : ''}
       <span>${getSeatName(mySeat)}</span>
-      <span class="self-rack-tag__count">${h.hands[mySeat].length}</span>
+      <span class="self-rack-tag__score" title="Oda puanı">${m.scores[mySeat]}p</span>
+      <span class="self-rack-tag__count" title="Elindeki taş sayısı">${h.hands[mySeat].length}</span>
       ${isStarter ? `<span class="self-rack-tag__dice" title="Eli başlatan">${DICE_SVG}</span>` : ''}
     `;
     board.appendChild(selfTag);
@@ -2855,19 +2859,17 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
     backdrop.className = 'modal-backdrop';
 
     const card = document.createElement('div');
-    card.className = 'modal-card modal-card--narrow';
+    card.className = 'modal-card modal-card--confirm';
     card.innerHTML = `
-      <div class="modal-card__head">
-        <h2 class="modal-card__title">colokey101'e Hoş Geldin</h2>
-      </div>
-      <div class="takeover-note">
-        Kalıcı oyuncu kimliğin oluşturuldu. Masada görünecek adını seç veya mevcut profilini içe aktar:
+      <h2 class="modal-confirm__title">colokey101'e Hoş Geldin</h2>
+      <div class="modal-confirm__desc">
+        Masada görünecek adını seç veya mevcut profilini içe aktar:
       </div>
     `;
 
     const input = document.createElement('input');
     input.type = 'text';
-    input.className = 'settings-text-input';
+    input.className = 'settings-text-input modal-confirm__input';
     input.placeholder = 'Adın (ör. Ali)';
     input.maxLength = 18;
     input.value = profile.displayName === 'Sen' ? '' : profile.displayName;
@@ -2900,17 +2902,17 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
     card.appendChild(importFileInput);
 
     const actions = document.createElement('div');
-    actions.className = 'modal-actions';
+    actions.className = 'modal-confirm-actions';
 
     const impBtn = document.createElement('button');
     impBtn.type = 'button';
-    impBtn.className = 'btn';
+    impBtn.className = 'btn modal-confirm-btn';
     impBtn.textContent = 'Profil İçe Aktar';
     impBtn.addEventListener('click', () => importFileInput.click());
 
     const saveBtn = document.createElement('button');
     saveBtn.type = 'button';
-    saveBtn.className = 'btn btn--primary';
+    saveBtn.className = 'btn btn--primary modal-confirm-btn';
     saveBtn.textContent = 'Devam Et';
     saveBtn.addEventListener('click', () => {
       const clean = input.value.trim() || 'Oyuncu';
@@ -3115,6 +3117,11 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
         config: getActiveConfig(),
         prefs,
         locked,
+        advancedOpen: settingsAdvancedOpen,
+        onToggleAdvanced: () => {
+          settingsAdvancedOpen = !settingsAdvancedOpen;
+          render();
+        },
         onConfigChange: (next) => {
           config = next;
           saveLastRuleConfig(config);
@@ -3130,6 +3137,7 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
           render();
         },
         onClose: () => {
+          settingsAdvancedOpen = false;
           activeModal = null;
           render();
         },
@@ -3216,12 +3224,10 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
       });
 
       const card = document.createElement('div');
-      card.className = 'modal-card modal-card--narrow';
+      card.className = 'modal-card modal-card--confirm';
       card.innerHTML = `
-        <div class="modal-card__head">
-          <h2 class="modal-card__title">${isMultiplayer() ? 'Odadan Çıkış' : 'Masadan Çıkış'}</h2>
-        </div>
-        <div>${
+        <h2 class="modal-confirm__title">${isMultiplayer() ? 'Odadan Çıkış' : 'Masadan Çıkış'}</h2>
+        <div class="modal-confirm__desc">${
           isMultiplayer()
             ? 'Odadan çıkıp ana lobiye dönmek istediğine emin misin?'
             : 'Oyundan çıkıp lobiye dönmek istediğine emin misin?'
@@ -3229,12 +3235,12 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
       `;
 
       const actions = document.createElement('div');
-      actions.className = 'modal-actions';
+      actions.className = 'modal-confirm-actions';
 
       const cancelBtn = document.createElement('button');
       cancelBtn.type = 'button';
-      cancelBtn.className = 'btn';
-      cancelBtn.textContent = 'Vazgeç';
+      cancelBtn.className = 'btn modal-confirm-btn';
+      cancelBtn.textContent = 'Kal';
       cancelBtn.addEventListener('click', () => {
         activeModal = null;
         render();
@@ -3242,7 +3248,7 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
 
       const okBtn = document.createElement('button');
       okBtn.type = 'button';
-      okBtn.className = 'btn btn--primary';
+      okBtn.className = 'btn btn--primary modal-confirm-btn';
       okBtn.textContent = 'Çık';
       okBtn.addEventListener('click', () => {
         clearBotTimer();
@@ -3370,7 +3376,8 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
       selfTag.innerHTML = `
         ${isMyTurn ? '<span class="self-rack-tag__arrow">▶</span>' : ''}
         <span>${getSeatName(mySeat)}</span>
-        <span class="self-rack-tag__count">${h.hands[mySeat].length}</span>
+        <span class="self-rack-tag__score" title="Oda puanı">${m.scores[mySeat]}p</span>
+        <span class="self-rack-tag__count" title="Elindeki taş sayısı">${h.hands[mySeat].length}</span>
         ${isStarter ? `<span class="self-rack-tag__dice" title="Eli başlatan">${DICE_SVG}</span>` : ''}
       `;
     }
@@ -3443,6 +3450,7 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
             }
           },
           onOpenSettings: () => {
+            settingsAdvancedOpen = false;
             activeModal = 'settings';
             render();
           },

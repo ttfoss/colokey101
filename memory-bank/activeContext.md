@@ -17,4 +17,19 @@
   - Bireysel (`Tümü / Eşsiz / Eşli`), Takım (`Ali+Ayşe` = `Ayşe+Ali`), Karşılaşma (eş olunan maçlar oyuncu karşılaşmasına girmez) ve renk körü uyumlu saf SVG Puan Grafiği (ters Y ekseni: düşük/iyi puan yukarıda, farklı çizgi stili + nokta şekli + ad etiketi) eklendi.
 - **PWA ve GitHub Pages (`public/`, `.github/workflows/deploy-pages.yml`):**
   - `manifest.webmanifest`, `icon.svg`, `icon-192.png`, `icon-512.png`, PeerJS trafiğine dokunmayan `sw.js` ve otomatik GitHub Pages yayın iş akışı eklendi.
-- **Doğrulama:** **10 test dosyasında 84 test yeşil**, `tsc --noEmit` ve `vite build` hatasız.
+- **Doğrulama:** **10 test dosyasında 88 test yeşil**, `tsc --noEmit` ve `vite build` hatasız.
+
+## Son Güncellemeler (Arayüz, Ayarlar, Ceza Çarpanları & El Sonu Dökümü)
+- **İki Ayrı Yandan Taş Çarpanı (`src/config/ruleConfig.ts`, `src/modes/okey-101/engine.ts`, `src/ai/okey101Bot.ts`):**
+  - `discardPickupMeldMultiplier` (varsayılan `×10`, `0..50`, 5'er) ve `discardPickupPairMultiplier` (varsayılan `×20`, `0..50`, 5'er; `0 = Kapalı`) iki ayrı çarpan olarak eklendi.
+  - Zaten açmış oyuncunun yandan taş alıp yeni kendi seri (`add_meld`) veya yeni çift (`add_pairs`) açması da artık ilgili çarpana göre ceza yazar; seri açanın çift açana çift işlemesi (`layoff_pair_to_pairs_player`) ve okey çaldırma/işleme cezaları testlerle doğrulandı.
+- **El Sonu Döküm Mantık Düzeltmesi (`src/modes/okey-101/scoring.ts`):**
+  - Çift açan veya bitiş çarpanlı satırlarda önce `+29`, ardından `+58` gibi mükerrer görünen satırlar kaldırıldı; her kalem tek net satırda (`29 × 2 = +58`, `-101 × 2 = -202`) ve doğrudan `totalHandScore` toplamına eşit gösterilir.
+- **Sadeleştirilmiş Ayar Ekranı (`src/ui/settingsModal.ts`):**
+  - Ana alanda tam **4 × 3 (12 adet)** `−`/`+` puan ve çarpan ayarı; hemen altında ortalı **`Gelişmiş Ayarlar`** düğmesi. Açıldığında yukarıdaki 12'lik alanın tam üzerine oturur (`Okeyle bitiş çarpanı`, `Katlamalı baraj` [varsayılan açık], `Çift işleme açık` [varsayılan açık], `12-13-1 serisi açık`, `Eşli oyun`, `Kapışma modu`).
+- **Sade Sıralama & Oda İçi Istaka Puanı (`src/ui/statsModal.ts`, `src/ui/gameApp.ts`):**
+  - Genel sıralama sadeleştirildi (`#`, `Oyuncu`, `Ortalama Puan`, `Toplam Puan`, `Maç`, `Galibiyet` — en düşük ortalama en üstte).
+  - Mevcut odadaki maç puanı (`m.scores[seat]`) doğrudan 4 oyuncunun ıstaka etiketlerine (`opp-rack__score`, `self-rack-tag__score`) eklendi.
+- **İki Parçalı Dikey/Yatay Destek, Gölgesiz Yüzdelik Menü & Kompakt Onay Popupları (`src/ui/stage.ts`, `src/ui/styles.css`):**
+  - `fluid-menu` (ana menü, lobi, ayarlar, sıralama, profil) telefonda hem **dikey** hem **yatay** modda tam kullanılır; `"Telefonu yatay çevir"` uyarısı yalnızca oyun masasında (`fixed-game`, `1280×720`) gösterilir.
+  - Mobilde kolay dokunmak için menü öğeleri büyütüldü; çıkış/hoş geldin popupları kompakt, ortalı, gölgesiz ve büyük simetrik **`Kal` / `Çık`** düğmeli (`.modal-card--confirm`) hale getirildi.

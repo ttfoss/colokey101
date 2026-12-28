@@ -45,7 +45,7 @@ export function createFixedStage(mountTarget: HTMLElement): StageController {
         </svg>
       </div>
       <div class="portrait-overlay__title">Telefonu yatay çevir</div>
-      <div class="portrait-overlay__desc">Oyun yalnızca yatay ekranda oynanır.</div>
+      <div class="portrait-overlay__desc">Oyun masası yalnızca yatay ekranda oynanır.</div>
     </div>
   `;
 
@@ -90,7 +90,8 @@ export function createFixedStage(mountTarget: HTMLElement): StageController {
       root.style.setProperty('--stage-scale', String(currentScale));
     }
 
-    const showPortrait = isPortraitPhoneLike(vw, vh);
+    const showPortrait =
+      layoutMode === 'fixed-game' && isPortraitPhoneLike(vw, vh);
     portraitOverlay.classList.toggle('is-visible', showPortrait);
     stage.setAttribute('aria-hidden', showPortrait ? 'true' : 'false');
   };

@@ -39,7 +39,7 @@ export interface HandPenaltyRecord {
   readonly kind: HandPenaltyKind;
   readonly points: number;
   readonly tileNumber?: number;
-  readonly multiplier?: 10 | 20;
+  readonly multiplier?: number;
 }
 
 export interface HandRecord {

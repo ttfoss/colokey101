@@ -46,15 +46,26 @@ function buildRulesSummaryItems(
   prefs: UiPreferences,
   effectiveRanked: boolean,
 ): string[] {
-  const isPaired = config.okey101.paired;
+  const c = config.okey101;
+  const isPaired = c.paired;
   const fmtPen = (v: number) =>
-    !config.okey101.penaltiesEnabled || v <= 0 ? 'Kapalı' : `+${v}`;
+    !c.penaltiesEnabled || v <= 0 ? 'Kapalı' : `+${v}`;
+  const meldMult = c.discardTenFoldPenaltyEnabled
+    ? c.discardPickupMeldMultiplier
+    : 0;
+  const pairMult = c.discardTenFoldPenaltyEnabled
+    ? c.discardPickupPairMultiplier
+    : 0;
+  const pickupSummary =
+    meldMult <= 0 && pairMult <= 0
+      ? 'Kapalı'
+      : `Seri ${meldMult > 0 ? `×${meldMult}` : 'Kapalı'}, Çift ${pairMult > 0 ? `×${pairMult}` : 'Kapalı'}`;
   return [
     `Maç türü: ${effectiveRanked ? 'Kapışma (Sıralamaya dahil)' : 'Isınma (Sıralamasız)'}`,
-    `El sayısı: ${config.okey101.totalHands} el (${isPaired ? 'Eşli' : 'Eşsiz'})`,
-    `Açış barajı: ${config.okey101.minOpenPoints} puan / ${config.okey101.minOpenPairs} çift · Katlamalı: ${config.okey101.katlamali ? 'Açık' : 'Kapalı'}`,
-    `12-13-1 serisi: ${config.okey101.allowWrap12131 ? 'Açık' : 'Kapalı'} · Çift işleme: ${config.okey101.pairLayoffEnabled ? 'Açık' : 'Kapalı'}`,
-    `Cezalar: İşlek ${fmtPen(config.okey101.discardIslekPenalty)}, Okey atma ${fmtPen(config.okey101.discardOkeyPenalty)}, Okey çaldırma ${fmtPen(config.okey101.okeyStolenPenalty)} · 10×/20×: ${config.okey101.discardTenFoldPenaltyEnabled ? 'Açık' : 'Kapalı'}`,
+    `El sayısı: ${c.totalHands} el (${isPaired ? 'Eşli' : 'Eşsiz'})`,
+    `Açış barajı: ${c.minOpenPoints} puan / ${c.minOpenPairs} çift · Katlamalı: ${c.katlamali ? 'Açık' : 'Kapalı'}`,
+    `12-13-1 serisi: ${c.allowWrap12131 ? 'Açık' : 'Kapalı'} · Çift işleme: ${c.pairLayoffEnabled ? 'Açık' : 'Kapalı'}`,
+    `Cezalar: İşlek ${fmtPen(c.discardIslekPenalty)}, Okey atma ${fmtPen(c.discardOkeyPenalty)}, Okey çaldırma ${fmtPen(c.okeyStolenPenalty)} · Yandan taş: ${pickupSummary}`,
     `Taş işareti: ${prefs.labelMode === 'letters' ? 'Harf (A/B/C/D)' : 'Sembol (▲/●/■/★)'}`,
   ];
 }

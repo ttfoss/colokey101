@@ -139,8 +139,22 @@ function computeNextUsedDiscardKind(
   return actionKind;
 }
 
+function getEffectivePickupMultipliers(config: RuleConfig): {
+  readonly meldMult: number;
+  readonly pairMult: number;
+} {
+  const cfg = config.okey101;
+  if (!cfg.discardTenFoldPenaltyEnabled) {
+    return { meldMult: 0, pairMult: 0 };
+  }
+  return {
+    meldMult: Math.max(0, cfg.discardPickupMeldMultiplier ?? 10),
+    pairMult: Math.max(0, cfg.discardPickupPairMultiplier ?? 20),
+  };
+}
+
 /**
- * Yandan alınan taş cezası (10 kat / 20 kat veya işlek taş):
+ * Yandan alınan taş cezası (seri/işleme çarpanı, çift çarpanı veya işlek taş):
  * Aynı taş için yalnızca tek ceza yazılır ve sıradaki oyuncunun turu bitince kesinleşir.
  */
 function resolvePendingDiscardPenalty(
@@ -153,43 +167,45 @@ function resolvePendingDiscardPenalty(
   const cfg = state.config.okey101;
   if (!cfg.penaltiesEnabled) return null;
 
+  const { meldMult, pairMult } = getEffectivePickupMultipliers(state.config);
+
   const tookPendingTile =
     hand.turnDrawSource === 'discard' &&
     hand.mustUseTileId === pending.tileId &&
     hand.usedDiscardTile;
 
-  if (cfg.discardTenFoldPenaltyEnabled && tookPendingTile) {
-    if (hand.usedDiscardKind === 'opened_pairs') {
-      const points = pending.tileNumber * 20;
+  if (tookPendingTile) {
+    if (hand.usedDiscardKind === 'opened_pairs' && pairMult > 0) {
+      const points = pending.tileNumber * pairMult;
       return {
         seat: pending.discarderSeat,
         playerId: state.seatPlayerIds[pending.discarderSeat],
         kind: 'discard_opened_pairs',
         points,
         tileNumber: pending.tileNumber,
-        multiplier: 20,
+        multiplier: pairMult,
       };
     }
-    if (hand.usedDiscardKind === 'opened_melds') {
-      const points = pending.tileNumber * 10;
+    if (hand.usedDiscardKind === 'opened_melds' && meldMult > 0) {
+      const points = pending.tileNumber * meldMult;
       return {
         seat: pending.discarderSeat,
         playerId: state.seatPlayerIds[pending.discarderSeat],
         kind: 'discard_opened_melds',
         points,
         tileNumber: pending.tileNumber,
-        multiplier: 10,
+        multiplier: meldMult,
       };
     }
-    if (hand.usedDiscardKind === 'laid_off') {
-      const points = pending.tileNumber * 10;
+    if (hand.usedDiscardKind === 'laid_off' && meldMult > 0) {
+      const points = pending.tileNumber * meldMult;
       return {
         seat: pending.discarderSeat,
         playerId: state.seatPlayerIds[pending.discarderSeat],
         kind: 'discard_laid_off',
         points,
         tileNumber: pending.tileNumber,
-        multiplier: 10,
+        multiplier: meldMult,
       };
     }
   }
@@ -1069,7 +1085,7 @@ export function applyOkey101Action(
     const usedDiscardKind = computeNextUsedDiscardKind(
       hand,
       usedInThisAction,
-      hand.openedThisTurn ? 'opened_melds' : 'none',
+      'opened_melds',
     );
 
     const updatedTurnPoints = hand.openedThisTurn
@@ -1171,7 +1187,7 @@ export function applyOkey101Action(
     const usedDiscardKind = computeNextUsedDiscardKind(
       hand,
       usedInThisAction,
-      hand.openedThisTurn ? 'opened_pairs' : 'none',
+      'opened_pairs',
     );
 
     const updatedTurnPairs = hand.openedThisTurn
@@ -1658,7 +1674,10 @@ export function applyOkey101Action(
         config.okey101.allowWrap12131,
       );
 
-      if (!config.okey101.discardTenFoldPenaltyEnabled || endsImmediatelyByEmptyDeck) {
+      const { meldMult, pairMult } = getEffectivePickupMultipliers(config);
+      const anyPickupMultActive = meldMult > 0 || pairMult > 0;
+
+      if (!anyPickupMultActive || endsImmediatelyByEmptyDeck) {
         if (
           config.okey101.penaltiesEnabled &&
           config.okey101.discardIslekPenalty > 0 &&

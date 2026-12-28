@@ -1,8 +1,6 @@
-import { FinishKind, MatchRecord } from '../match/types';
+import { MatchRecord } from '../match/types';
 import {
   EntityScoreSeries,
-  LeaderboardModeFilter,
-  LeaderboardSortBy,
   buildIndividualLeaderboard,
   buildIndividualScoreSeries,
   buildTeamLeaderboard,
@@ -15,26 +13,20 @@ export type StatsTab = 'individual' | 'team' | 'h2h' | 'chart';
 
 export interface StatsModalState {
   tab: StatsTab;
-  filter: LeaderboardModeFilter;
-  sortBy: LeaderboardSortBy;
   h2hKind: 'player' | 'team';
   h2hIdA: string;
   h2hIdB: string;
   chartKind: 'individual' | 'team';
-  chartMetric: 'average' | 'total';
   hiddenSeriesIds: Set<string>;
 }
 
 export function createInitialStatsModalState(): StatsModalState {
   return {
     tab: 'individual',
-    filter: 'all',
-    sortBy: 'avg_score',
     h2hKind: 'player',
     h2hIdA: '',
     h2hIdB: '',
     chartKind: 'individual',
-    chartMetric: 'average',
     hiddenSeriesIds: new Set<string>(),
   };
 }
@@ -45,18 +37,6 @@ export interface RenderStatsModalParams {
   readonly onStateChange: () => void;
   readonly onClose: () => void;
 }
-
-const FINISH_LABELS: Record<FinishKind, string> = {
-  normal: 'Normal',
-  okey: 'Okey',
-  pairs: 'Çift',
-  okey_and_pairs: 'Çift+Okey',
-  elden: 'Elden',
-  elden_okey: 'Elden+Okey',
-  elden_pairs: 'Elden+Çift',
-  elden_okey_pairs: 'Elden+Çift+Okey',
-  deck_empty: 'Deste',
-};
 
 // Kırmızı-yeşil çiftine dayanmayan renk körü dostu yüksek kontrastlı grafik stilleri
 const CHART_STYLES: readonly {
@@ -78,28 +58,6 @@ function fmtScore(n: number): string {
   return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
 }
 
-function fmtFinishes(counts: Readonly<Partial<Record<FinishKind, number>>>): string {
-  const parts: string[] = [];
-  for (const [k, v] of Object.entries(counts)) {
-    if (!v || v <= 0) continue;
-    const label = FINISH_LABELS[k as FinishKind] ?? k;
-    parts.push(`${label}:${v}`);
-  }
-  return parts.length > 0 ? parts.join(' · ') : '—';
-}
-
-function renderRecentBadges(
-  recent: readonly { readonly won: boolean; readonly score: number }[],
-): string {
-  if (recent.length === 0) return '—';
-  return `<div class="recent-badges">${recent
-    .map(
-      (r) =>
-        `<span class="recent-badge ${r.won ? 'recent-badge--win' : 'recent-badge--loss'}" title="${r.won ? 'Galibiyet' : 'Mağlubiyet'} (${r.score} puan)">${r.won ? '★' : '·'}</span>`,
-    )
-    .join('')}</div>`;
-}
-
 function escapeHtml(s: string): string {
   return s
     .replace(/&/g, '&amp;')
@@ -117,7 +75,7 @@ function renderSvgChart(
 
   const visible = seriesList.filter((s) => !state.hiddenSeriesIds.has(s.id));
   if (visible.length === 0) {
-    wrap.innerHTML = `<div class="stats-empty">Grafikte göstermek için yukarıdan en az bir oyuncu veya takım seçin.</div>`;
+    wrap.innerHTML = `<div class="stats-empty">Grafikte göstermek için en az bir oyuncu seçin.</div>`;
     return wrap;
   }
 
@@ -128,14 +86,12 @@ function renderSvgChart(
   for (const s of visible) {
     if (s.points.length > maxMatches) maxMatches = s.points.length;
     for (const pt of s.points) {
-      const v =
-        state.chartMetric === 'average' ? pt.runningAverage : pt.cumulativeTotal;
+      const v = pt.runningAverage;
       if (v < minVal) minVal = v;
       if (v > maxVal) maxVal = v;
     }
   }
 
-  // 0 referansını görünür aralıkta tut
   minVal = Math.min(minVal, 0);
   maxVal = Math.max(maxVal, 0);
   if (minVal === maxVal) {
@@ -160,7 +116,7 @@ function renderSvgChart(
     return padL + ((matchIndex - 1) / (maxMatches - 1)) * plotW;
   };
 
-  // Ters Y ekseni: AZ puan (eksi/düşük) = DAHA İYİ = YUKARI!
+  // Ters Y ekseni: en düşük ortalama puan en YUKARIDA (fewer is higher)
   const yOf = (val: number): number => {
     const ratio = (val - yMin) / (yMax - yMin);
     return padT + ratio * plotH;
@@ -173,22 +129,20 @@ function renderSvgChart(
     const y = yOf(v);
     gridSvg += `
       <line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="rgba(244,236,220,0.14)" stroke-width="1" />
-      <text x="${padL - 8}" y="${(y + 4).toFixed(1)}" text-anchor="end" fill="#CBD5DF" font-size="11" font-weight="700">${fmtScore(v)}</text>
+      <text x="${padL - 8}" y="${(y + 4).toFixed(1)}" text-anchor="end" fill="#CBD5DF" font-size="12" font-weight="700">${fmtScore(v)}</text>
     `;
   }
 
-  // 0 referans çizgisi
   const yZero = yOf(0);
   gridSvg += `
     <line x1="${padL}" y1="${yZero.toFixed(1)}" x2="${W - padR}" y2="${yZero.toFixed(1)}" stroke="rgba(244,236,220,0.45)" stroke-width="1.5" stroke-dasharray="4 4" />
   `;
 
-  // X ekseni maç numaraları
   const xStep = Math.max(1, Math.ceil(maxMatches / 10));
   for (let m = 1; m <= maxMatches; m += xStep) {
     const x = xOf(m);
     gridSvg += `
-      <text x="${x.toFixed(1)}" y="${H - 10}" text-anchor="middle" fill="#CBD5DF" font-size="11" font-weight="700">${m}. Maç</text>
+      <text x="${x.toFixed(1)}" y="${H - 10}" text-anchor="middle" fill="#CBD5DF" font-size="12" font-weight="700">${m}. Maç</text>
     `;
   }
 
@@ -197,30 +151,31 @@ function renderSvgChart(
 
   visible.forEach((s, idx) => {
     const st = CHART_STYLES[idx % CHART_STYLES.length]!;
-    const coords = s.points.map((pt) => {
-      const v =
-        state.chartMetric === 'average' ? pt.runningAverage : pt.cumulativeTotal;
-      return { x: xOf(pt.matchIndex), y: yOf(v), v, pt };
-    });
+    const coords = s.points.map((pt) => ({
+      x: xOf(pt.matchIndex),
+      y: yOf(pt.runningAverage),
+      v: pt.runningAverage,
+      pt,
+    }));
 
     if (coords.length >= 2) {
       const pathD = coords
         .map((c, i) => `${i === 0 ? 'M' : 'L'}${c.x.toFixed(1)},${c.y.toFixed(1)}`)
         .join(' ');
-      seriesSvg += `<path d="${pathD}" fill="none" stroke="${st.color}" stroke-width="2.6" ${st.dash ? `stroke-dasharray="${st.dash}"` : ''} stroke-linecap="round" stroke-linejoin="round" />`;
+      seriesSvg += `<path d="${pathD}" fill="none" stroke="${st.color}" stroke-width="2.8" ${st.dash ? `stroke-dasharray="${st.dash}"` : ''} stroke-linecap="round" stroke-linejoin="round" />`;
     }
 
     for (const c of coords) {
       const cx = c.x.toFixed(1);
       const cy = c.y.toFixed(1);
       if (st.shape === 'circle') {
-        seriesSvg += `<circle cx="${cx}" cy="${cy}" r="4.2" fill="${st.color}" stroke="#162533" stroke-width="1.4"><title>${escapeHtml(s.label)} · ${c.pt.matchIndex}. maç: ${fmtScore(c.v)}</title></circle>`;
+        seriesSvg += `<circle cx="${cx}" cy="${cy}" r="4.5" fill="${st.color}" stroke="#162533" stroke-width="1.4"><title>${escapeHtml(s.label)} · ${c.pt.matchIndex}. maç ort: ${fmtScore(c.v)}</title></circle>`;
       } else if (st.shape === 'square') {
-        seriesSvg += `<rect x="${(c.x - 3.8).toFixed(1)}" y="${(c.y - 3.8).toFixed(1)}" width="7.6" height="7.6" fill="${st.color}" stroke="#162533" stroke-width="1.4"><title>${escapeHtml(s.label)} · ${c.pt.matchIndex}. maç: ${fmtScore(c.v)}</title></rect>`;
+        seriesSvg += `<rect x="${(c.x - 4).toFixed(1)}" y="${(c.y - 4).toFixed(1)}" width="8" height="8" fill="${st.color}" stroke="#162533" stroke-width="1.4"><title>${escapeHtml(s.label)} · ${c.pt.matchIndex}. maç ort: ${fmtScore(c.v)}</title></rect>`;
       } else if (st.shape === 'triangle') {
-        seriesSvg += `<polygon points="${cx},${(c.y - 5).toFixed(1)} ${(c.x - 4.6).toFixed(1)},${(c.y + 4).toFixed(1)} ${(c.x + 4.6).toFixed(1)},${(c.y + 4).toFixed(1)}" fill="${st.color}" stroke="#162533" stroke-width="1.2"><title>${escapeHtml(s.label)} · ${c.pt.matchIndex}. maç: ${fmtScore(c.v)}</title></polygon>`;
+        seriesSvg += `<polygon points="${cx},${(c.y - 5.5).toFixed(1)} ${(c.x - 5).toFixed(1)},${(c.y + 4.5).toFixed(1)} ${(c.x + 5).toFixed(1)},${(c.y + 4.5).toFixed(1)}" fill="${st.color}" stroke="#162533" stroke-width="1.2"><title>${escapeHtml(s.label)} · ${c.pt.matchIndex}. maç ort: ${fmtScore(c.v)}</title></polygon>`;
       } else {
-        seriesSvg += `<polygon points="${cx},${(c.y - 5).toFixed(1)} ${(c.x + 5).toFixed(1)},${cy} ${cx},${(c.y + 5).toFixed(1)} ${(c.x - 5).toFixed(1)},${cy}" fill="${st.color}" stroke="#162533" stroke-width="1.2"><title>${escapeHtml(s.label)} · ${c.pt.matchIndex}. maç: ${fmtScore(c.v)}</title></polygon>`;
+        seriesSvg += `<polygon points="${cx},${(c.y - 5.5).toFixed(1)} ${(c.x + 5.5).toFixed(1)},${cy} ${cx},${(c.y + 5.5).toFixed(1)} ${(c.x - 5.5).toFixed(1)},${cy}" fill="${st.color}" stroke="#162533" stroke-width="1.2"><title>${escapeHtml(s.label)} · ${c.pt.matchIndex}. maç ort: ${fmtScore(c.v)}</title></polygon>`;
       }
     }
 
@@ -234,25 +189,22 @@ function renderSvgChart(
     }
   });
 
-  // Çizgi sonu ad etiketlerinin üst üste binmesini önle
   endLabels.sort((a, b) => a.y - b.y);
   for (let i = 1; i < endLabels.length; i++) {
     const prev = endLabels[i - 1]!;
     const cur = endLabels[i]!;
-    if (cur.y - prev.y < 15) {
-      cur.y = prev.y + 15;
-    }
+    if (cur.y - prev.y < 16) cur.y = prev.y + 16;
   }
   for (const lbl of endLabels) {
-    seriesSvg += `<text x="${W - padR + 8}" y="${(lbl.y + 4).toFixed(1)}" fill="${lbl.color}" font-size="11.5" font-weight="800">${escapeHtml(lbl.text)}</text>`;
+    seriesSvg += `<text x="${W - padR + 8}" y="${(lbl.y + 4).toFixed(1)}" fill="${lbl.color}" font-size="12.5" font-weight="800">${escapeHtml(lbl.text)}</text>`;
   }
 
   wrap.innerHTML = `
     <div class="stats-chart-axis-hint">
-      <span>▲ Daha iyi (düşük puan)</span>
-      <span>${state.chartMetric === 'average' ? 'Maç başı ortalama puan gidişi' : 'Kümülatif toplam puan gidişi'}</span>
+      <span>▲ Daha iyi (düşük ortalama puan)</span>
+      <span>Maç başı ortalama puan gidişi</span>
     </div>
-    <svg class="stats-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="101 Okey Puan Grafiği">
+    <svg class="stats-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="colokey101 Ortalama Puan Grafiği">
       ${gridSvg}
       ${seriesSvg}
     </svg>
@@ -273,17 +225,16 @@ export function renderStatsModal(params: RenderStatsModalParams): HTMLDivElement
   const card = document.createElement('div');
   card.className = 'modal-card modal-card--stats';
 
-  // Başlık + Sekmeler
   const head = document.createElement('div');
   head.className = 'modal-card__head';
 
   const tabsWrap = document.createElement('div');
   tabsWrap.className = 'stats-tabs';
   const tabs: { id: StatsTab; label: string }[] = [
-    { id: 'individual', label: 'Bireysel' },
+    { id: 'individual', label: 'Genel Sıralama' },
     { id: 'team', label: 'Takım' },
     { id: 'h2h', label: 'Karşılaşma' },
-    { id: 'chart', label: 'Puan Grafiği' },
+    { id: 'chart', label: 'Grafik' },
   ];
   for (const t of tabs) {
     const btn = document.createElement('button');
@@ -310,82 +261,33 @@ export function renderStatsModal(params: RenderStatsModalParams): HTMLDivElement
   const body = document.createElement('div');
   body.className = 'stats-body';
 
-  // --- 1) BİREYSEL TABLO ---
+  // --- 1) SADE GENEL SIRALAMA (ORTALAMA PUAN — EN KÜÇÜK EN ÜSTTE) ---
   if (state.tab === 'individual') {
-    const toolbar = document.createElement('div');
-    toolbar.className = 'stats-toolbar';
-
-    const filterGroup = document.createElement('div');
-    filterGroup.className = 'stats-btn-group';
-    const filters: { id: LeaderboardModeFilter; label: string }[] = [
-      { id: 'all', label: 'Tümü' },
-      { id: 'unpaired', label: 'Eşsiz' },
-      { id: 'paired', label: 'Eşli' },
-    ];
-    for (const f of filters) {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = `btn btn--sm${state.filter === f.id ? ' btn--primary' : ''}`;
-      b.textContent = f.label;
-      b.addEventListener('click', () => {
-        state.filter = f.id;
-        onStateChange();
-      });
-      filterGroup.appendChild(b);
-    }
-
-    const sortGroup = document.createElement('div');
-    sortGroup.className = 'stats-btn-group';
-    const sorts: { id: LeaderboardSortBy; label: string }[] = [
-      { id: 'avg_score', label: 'Ort. Puan (Az iyi)' },
-      { id: 'total_score', label: 'Toplam Puan' },
-      { id: 'win_rate', label: 'Kazanma %' },
-    ];
-    for (const s of sorts) {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = `btn btn--sm${state.sortBy === s.id ? ' btn--primary' : ''}`;
-      b.textContent = s.label;
-      b.addEventListener('click', () => {
-        state.sortBy = s.id;
-        onStateChange();
-      });
-      sortGroup.appendChild(b);
-    }
-
-    toolbar.appendChild(filterGroup);
-    toolbar.appendChild(sortGroup);
-    body.appendChild(toolbar);
-
     const rows = buildIndividualLeaderboard(records, {
-      filter: state.filter,
-      sortBy: state.sortBy,
+      filter: 'all',
+      sortBy: 'avg_score',
     });
 
     if (rows.length === 0) {
       const empty = document.createElement('div');
       empty.className = 'stats-empty';
       empty.textContent =
-        'Henüz tamamlanmış Kapışma maçı bulunmuyor. Bir Kapışma maçı bitirildiğinde sıralama burada görünür.';
+        'Henüz tamamlanmış Kapışma maçı yok. En düşük ortalama puana sahip oyuncu en üstte yer alır.';
       body.appendChild(empty);
     } else {
       const tableWrap = document.createElement('div');
       tableWrap.className = 'stats-table-wrap';
       const table = document.createElement('table');
-      table.className = 'score-table stats-table';
+      table.className = 'score-table stats-table stats-table--simple';
       table.innerHTML = `
         <thead>
           <tr>
             <th>#</th>
             <th style="text-align:left">Oyuncu</th>
-            <th>Ort. Puan</th>
-            <th>Toplam</th>
+            <th>Ortalama Puan</th>
+            <th>Toplam Puan</th>
             <th>Maç</th>
             <th>Galibiyet</th>
-            <th>En İyi / Kötü</th>
-            <th>Son 5</th>
-            <th>Bitişler</th>
-            <th>Ceza</th>
           </tr>
         </thead>
         <tbody>
@@ -402,10 +304,6 @@ export function renderStatsModal(params: RenderStatsModalParams): HTMLDivElement
               <td>${r.totalScore}</td>
               <td>${r.matches}</td>
               <td>${r.wins} (${Math.round(r.winRate)}%)</td>
-              <td>${r.bestMatchScore} / ${r.worstMatchScore}</td>
-              <td>${renderRecentBadges(r.recentMatches)}</td>
-              <td class="stats-finishes-cell">${escapeHtml(fmtFinishes(r.finishCounts))}</td>
-              <td>${r.totalPenalties > 0 ? `+${r.totalPenalties} (${r.penaltyCount})` : '0'}</td>
             </tr>
           `,
             )
@@ -417,61 +315,28 @@ export function renderStatsModal(params: RenderStatsModalParams): HTMLDivElement
     }
   }
 
-  // --- 2) TAKIM TABLOSU ---
+  // --- 2) SADE TAKIM SIRALAMASI ---
   if (state.tab === 'team') {
-    const toolbar = document.createElement('div');
-    toolbar.className = 'stats-toolbar';
-    const note = document.createElement('span');
-    note.className = 'stats-hint';
-    note.textContent =
-      'Eşli Kapışma maçlarında aynı ikilinin (Ali+Ayşe = Ayşe+Ali) takım ortalaması';
-    toolbar.appendChild(note);
-
-    const sortGroup = document.createElement('div');
-    sortGroup.className = 'stats-btn-group';
-    const sorts: { id: LeaderboardSortBy; label: string }[] = [
-      { id: 'avg_score', label: 'Ort. Puan (Az iyi)' },
-      { id: 'total_score', label: 'Toplam Puan' },
-      { id: 'win_rate', label: 'Kazanma %' },
-    ];
-    for (const s of sorts) {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = `btn btn--sm${state.sortBy === s.id ? ' btn--primary' : ''}`;
-      b.textContent = s.label;
-      b.addEventListener('click', () => {
-        state.sortBy = s.id;
-        onStateChange();
-      });
-      sortGroup.appendChild(b);
-    }
-    toolbar.appendChild(sortGroup);
-    body.appendChild(toolbar);
-
-    const rows = buildTeamLeaderboard(records, { sortBy: state.sortBy });
+    const rows = buildTeamLeaderboard(records, { sortBy: 'avg_score' });
     if (rows.length === 0) {
       const empty = document.createElement('div');
       empty.className = 'stats-empty';
-      empty.textContent = 'Henüz tamamlanmış eşli Kapışma maçı bulunmuyor.';
+      empty.textContent = 'Henüz tamamlanmış eşli Kapışma maçı yok.';
       body.appendChild(empty);
     } else {
       const tableWrap = document.createElement('div');
       tableWrap.className = 'stats-table-wrap';
       const table = document.createElement('table');
-      table.className = 'score-table stats-table';
+      table.className = 'score-table stats-table stats-table--simple';
       table.innerHTML = `
         <thead>
           <tr>
             <th>#</th>
             <th style="text-align:left">Takım</th>
-            <th>Ort. Puan</th>
-            <th>Toplam</th>
+            <th>Ortalama Puan</th>
+            <th>Toplam Puan</th>
             <th>Maç</th>
             <th>Galibiyet</th>
-            <th>En İyi / Kötü</th>
-            <th>Son 5</th>
-            <th>Bitişler</th>
-            <th>Ceza</th>
           </tr>
         </thead>
         <tbody>
@@ -487,10 +352,6 @@ export function renderStatsModal(params: RenderStatsModalParams): HTMLDivElement
               <td>${r.totalScore}</td>
               <td>${r.matches}</td>
               <td>${r.wins} (${Math.round(r.winRate)}%)</td>
-              <td>${r.bestMatchScore} / ${r.worstMatchScore}</td>
-              <td>${renderRecentBadges(r.recentMatches)}</td>
-              <td class="stats-finishes-cell">${escapeHtml(fmtFinishes(r.finishCounts))}</td>
-              <td>${r.totalPenalties > 0 ? `+${r.totalPenalties} (${r.penaltyCount})` : '0'}</td>
             </tr>
           `,
             )
@@ -502,7 +363,7 @@ export function renderStatsModal(params: RenderStatsModalParams): HTMLDivElement
     }
   }
 
-  // --- 3) KARŞILAŞMA (HEAD-TO-HEAD) ---
+  // --- 3) KARŞILAŞMA ---
   if (state.tab === 'h2h') {
     const toolbar = document.createElement('div');
     toolbar.className = 'stats-toolbar';
@@ -510,8 +371,8 @@ export function renderStatsModal(params: RenderStatsModalParams): HTMLDivElement
     const kindGroup = document.createElement('div');
     kindGroup.className = 'stats-btn-group';
     for (const k of [
-      { id: 'player' as const, label: 'Oyuncu vs Oyuncu' },
-      { id: 'team' as const, label: 'Takım vs Takım' },
+      { id: 'player' as const, label: 'Oyuncu' },
+      { id: 'team' as const, label: 'Takım' },
     ]) {
       const b = document.createElement('button');
       b.type = 'button';
@@ -526,14 +387,6 @@ export function renderStatsModal(params: RenderStatsModalParams): HTMLDivElement
       kindGroup.appendChild(b);
     }
     toolbar.appendChild(kindGroup);
-
-    const hint = document.createElement('span');
-    hint.className = 'stats-hint';
-    hint.textContent =
-      state.h2hKind === 'player'
-        ? 'Eş olunan maçlar oyuncu karşılaşmasına dahil edilmez.'
-        : 'İki takımın karşı karşıya geldiği eşli Kapışma maçları.';
-    toolbar.appendChild(hint);
     body.appendChild(toolbar);
 
     const options =
@@ -550,8 +403,7 @@ export function renderStatsModal(params: RenderStatsModalParams): HTMLDivElement
     if (options.length < 2) {
       const empty = document.createElement('div');
       empty.className = 'stats-empty';
-      empty.textContent =
-        'Karşılaştırma için en az 2 oyuncu veya 2 takımın Kapışma maçı kaydı gerekir.';
+      empty.textContent = 'Karşılaşma için en az 2 kayıtlı oyuncu veya takım gerekir.';
       body.appendChild(empty);
     } else {
       if (!state.h2hIdA || !options.some((o) => o.id === state.h2hIdA)) {
@@ -614,16 +466,16 @@ export function renderStatsModal(params: RenderStatsModalParams): HTMLDivElement
       if (h2h.sharedMatches === 0) {
         const empty = document.createElement('div');
         empty.className = 'stats-empty';
-        empty.textContent = 'Seçilen iki taraf arasında karşılıklı Kapışma maçı bulunamadı.';
+        empty.textContent = 'Seçilen iki taraf arasında ortak Kapışma maçı yok.';
         body.appendChild(empty);
       } else {
         const diffAbs = Math.abs(h2h.scoreDiffAB);
         const leadText =
           h2h.scoreDiffAB < 0
-            ? `${h2h.nameA}, toplamda ${diffAbs} puan daha az alarak önde`
+            ? `${h2h.nameA}, ${diffAbs} puan daha az alarak önde`
             : h2h.scoreDiffAB > 0
-              ? `${h2h.nameB}, toplamda ${diffAbs} puan daha az alarak önde`
-              : 'Toplam puanlar tamamen eşit';
+              ? `${h2h.nameB}, ${diffAbs} puan daha az alarak önde`
+              : 'Toplam puanlar eşit';
 
         const summary = document.createElement('div');
         summary.className = 'h2h-summary';
@@ -631,17 +483,16 @@ export function renderStatsModal(params: RenderStatsModalParams): HTMLDivElement
           <div class="h2h-card">
             <div class="h2h-card__name">${escapeHtml(h2h.nameA)}</div>
             <div class="h2h-card__wins">${h2h.winsA} Galibiyet</div>
-            <div class="h2h-card__meta">Toplam: ${h2h.totalScoreA} · Ort: ${fmtScore(h2h.averageScoreA)}</div>
+            <div class="h2h-card__meta">Ort: ${fmtScore(h2h.averageScoreA)} · Toplam: ${h2h.totalScoreA}</div>
           </div>
           <div class="h2h-center">
             <strong>${h2h.sharedMatches} Ortak Maç</strong>
-            <span>${h2h.ties > 0 ? `${h2h.ties} Beraberlik` : 'Az puan kazanır'}</span>
             <small>${escapeHtml(leadText)}</small>
           </div>
           <div class="h2h-card">
             <div class="h2h-card__name">${escapeHtml(h2h.nameB)}</div>
             <div class="h2h-card__wins">${h2h.winsB} Galibiyet</div>
-            <div class="h2h-card__meta">Toplam: ${h2h.totalScoreB} · Ort: ${fmtScore(h2h.averageScoreB)}</div>
+            <div class="h2h-card__meta">Ort: ${fmtScore(h2h.averageScoreB)} · Toplam: ${h2h.totalScoreB}</div>
           </div>
         `;
         body.appendChild(summary);
@@ -649,7 +500,7 @@ export function renderStatsModal(params: RenderStatsModalParams): HTMLDivElement
     }
   }
 
-  // --- 4) PUAN GRAFİĞİ ---
+  // --- 4) GRAFİK ---
   if (state.tab === 'chart') {
     const toolbar = document.createElement('div');
     toolbar.className = 'stats-toolbar';
@@ -671,37 +522,18 @@ export function renderStatsModal(params: RenderStatsModalParams): HTMLDivElement
       });
       kindGroup.appendChild(b);
     }
-
-    const metricGroup = document.createElement('div');
-    metricGroup.className = 'stats-btn-group';
-    for (const m of [
-      { id: 'average' as const, label: 'Ortalama Puan' },
-      { id: 'total' as const, label: 'Toplam Puan' },
-    ]) {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = `btn btn--sm${state.chartMetric === m.id ? ' btn--primary' : ''}`;
-      b.textContent = m.label;
-      b.addEventListener('click', () => {
-        state.chartMetric = m.id;
-        onStateChange();
-      });
-      metricGroup.appendChild(b);
-    }
-
     toolbar.appendChild(kindGroup);
-    toolbar.appendChild(metricGroup);
     body.appendChild(toolbar);
 
     const seriesList =
       state.chartKind === 'individual'
-        ? buildIndividualScoreSeries(records, { filter: state.filter })
+        ? buildIndividualScoreSeries(records)
         : buildTeamScoreSeries(records);
 
     if (seriesList.length === 0) {
       const empty = document.createElement('div');
       empty.className = 'stats-empty';
-      empty.textContent = 'Grafik çizmek için henüz Kapışma maçı kaydı bulunmuyor.';
+      empty.textContent = 'Grafik için henüz Kapışma maçı kaydı yok.';
       body.appendChild(empty);
     } else {
       const chips = document.createElement('div');
