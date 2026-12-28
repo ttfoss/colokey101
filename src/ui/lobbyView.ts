@@ -4,6 +4,8 @@ import {
   RoomState,
   SeatSlotState,
   TakeoverCreditMode,
+  formatRoomSeatDisplayName,
+  getRoomUniformCloudProvider,
   normalizeRoomCode,
 } from '../net';
 import { PlayerProfile } from '../storage';
@@ -14,6 +16,7 @@ export interface RenderLobbyParams {
   readonly prefs: UiPreferences;
   readonly profile: PlayerProfile;
   readonly isCloudAccount: boolean;
+  readonly cloudProviderLabel: string | null;
   readonly savedMatchCount: number;
   readonly roomState: RoomState | null;
   readonly connectingRoomCode: string | null;
@@ -26,6 +29,7 @@ export interface RenderLobbyParams {
   readonly onToggleRanked: (ranked: boolean) => void;
   readonly onOpenSettings: () => void;
   readonly onOpenStatsModal: () => void;
+  readonly onOpenCloudAuth: () => void;
   readonly onOpenProfileModal: () => void;
   readonly onStartSoloGame: () => void;
   readonly onCreateRoom: () => void;
@@ -108,6 +112,7 @@ export function renderLobbyView(params: RenderLobbyParams): HTMLDivElement {
     prefs,
     profile,
     isCloudAccount,
+    cloudProviderLabel,
     savedMatchCount,
     roomState,
     connectingRoomCode,
@@ -120,6 +125,7 @@ export function renderLobbyView(params: RenderLobbyParams): HTMLDivElement {
     onToggleRanked,
     onOpenSettings,
     onOpenStatsModal,
+    onOpenCloudAuth,
     onOpenProfileModal,
     onStartSoloGame,
     onCreateRoom,
@@ -317,7 +323,9 @@ export function renderLobbyView(params: RenderLobbyParams): HTMLDivElement {
   // --- 3) ÇOK OYUNCULU ODA LOBİSİ ---
   if (roomState && roomState.phase === 'lobby') {
     const activeConfig = roomState.config;
-    const effectiveRanked = activeConfig.okey101.ranked;
+    const uniformProvider = getRoomUniformCloudProvider(roomState);
+    const canBeRanked = isCloudAccount && uniformProvider !== null;
+    const effectiveRanked = canBeRanked && activeConfig.okey101.ranked;
     const isPaired = activeConfig.okey101.paired;
     const isCreator = roomState.creatorPlayerId === profile.playerId;
     const mySlot = mySeat !== null ? roomState.seats[mySeat] : null;
@@ -333,7 +341,15 @@ export function renderLobbyView(params: RenderLobbyParams): HTMLDivElement {
       </div>
       <div class="lobby-head__right">
         <span class="rule-badge ${effectiveRanked ? 'rule-badge--std' : 'rule-badge--unranked'}">
-          ${effectiveRanked ? 'Kapışma' : 'Isınma'}
+          ${
+            !isCloudAccount
+              ? 'P2P · Sıralamasız'
+              : !canBeRanked
+                ? 'Karışık Oda · Sıralamasız'
+                : effectiveRanked
+                  ? 'Kapışma'
+                  : 'Isınma'
+          }
         </span>
       </div>
     `;
@@ -370,9 +386,10 @@ export function renderLobbyView(params: RenderLobbyParams): HTMLDivElement {
       const isMe = s.activePlayerId === profile.playerId;
 
       if (s.controller === 'human') {
+        const displayLabel = formatRoomSeatDisplayName(s, roomState.seats);
         row.innerHTML = `
           <span>${s.seat + 1}. Koltuk${team ? ` · ${team}` : ''}</span>
-          <strong>${s.activeDisplayName}${isMe ? ' (Sen)' : ''}</strong>
+          <strong>${displayLabel}${isMe ? ' (Sen)' : ''}</strong>
           <span class="ready-pill ${s.ready ? 'ready-pill--ready' : ''}">
             ${s.ready ? '✓ Hazır' : '… Bekliyor'}
           </span>
@@ -410,13 +427,21 @@ export function renderLobbyView(params: RenderLobbyParams): HTMLDivElement {
     pairToggle.appendChild(sp);
     seatsBox.appendChild(pairToggle);
 
-    // Sağ: Kurallar Özeti + Kapışma/Isınma seçimi
+    // Sağ: Kurallar Özeti + (yalnızca ortak bulut odasında) Kapışma/Isınma seçimi
     const summaryBox = document.createElement('div');
     summaryBox.className = 'lobby-box';
     summaryBox.innerHTML = `<div class="lobby-box__title">Aktif Masa Ayarları</div>`;
-    summaryBox.appendChild(
-      renderModeSwitch(effectiveRanked, !isCreator, onToggleRanked),
-    );
+    if (canBeRanked) {
+      summaryBox.appendChild(
+        renderModeSwitch(effectiveRanked, !isCreator, onToggleRanked),
+      );
+    } else if (isCloudAccount) {
+      const note = document.createElement('div');
+      note.className = 'takeover-note';
+      note.textContent =
+        'Odada P2P veya farklı sağlayıcıdan oyuncu var — bu maç sıralamasız (Isınma) oynanır.';
+      summaryBox.appendChild(note);
+    }
     const summaryList = document.createElement('ul');
     summaryList.className = 'lobby-summary-list';
     summaryList.innerHTML = buildRulesSummaryItems(
@@ -471,7 +496,7 @@ export function renderLobbyView(params: RenderLobbyParams): HTMLDivElement {
   }
 
   // --- 4) ANA LOBİ (TEK CİHAZ + ODA KUR / ODAYA KATIL) ---
-  const effectiveRanked = config.okey101.ranked;
+  const effectiveRanked = isCloudAccount && config.okey101.ranked;
   const isPaired = config.okey101.paired;
 
   const head = document.createElement('div');
@@ -479,28 +504,41 @@ export function renderLobbyView(params: RenderLobbyParams): HTMLDivElement {
   head.innerHTML = `
     <div>
       <h1 class="lobby-title">colokey101</h1>
-      <div class="lobby-sub">21/22 taş · ${config.okey101.totalHands} el · Kayıtlı maç: ${savedMatchCount}</div>
+      <div class="lobby-sub">${
+        isCloudAccount
+          ? `21/22 taş · ${config.okey101.totalHands} el · ${cloudProviderLabel ?? 'Bulut'} · Kayıtlı maç: ${savedMatchCount}`
+          : `21/22 taş · ${config.okey101.totalHands} el · P2P serbest oyun`
+      }</div>
     </div>
     <div class="lobby-head__right">
       <span class="rule-badge ${effectiveRanked ? 'rule-badge--std' : 'rule-badge--unranked'}">
-        ${effectiveRanked ? 'Kapışma' : 'Isınma'}
+        ${!isCloudAccount ? 'P2P' : effectiveRanked ? 'Kapışma' : 'Isınma'}
       </span>
     </div>
   `;
 
   const headRight = head.querySelector('.lobby-head__right');
 
-  const statsBtn = document.createElement('button');
-  statsBtn.type = 'button';
-  statsBtn.className = 'btn btn--sm btn--primary';
-  statsBtn.textContent = 'Sıralama';
-  statsBtn.addEventListener('click', onOpenStatsModal);
-  headRight?.appendChild(statsBtn);
+  if (isCloudAccount) {
+    const statsBtn = document.createElement('button');
+    statsBtn.type = 'button';
+    statsBtn.className = 'btn btn--sm btn--primary';
+    statsBtn.textContent = 'Sıralama';
+    statsBtn.addEventListener('click', onOpenStatsModal);
+    headRight?.appendChild(statsBtn);
+  } else {
+    const cloudBtn = document.createElement('button');
+    cloudBtn.type = 'button';
+    cloudBtn.className = 'btn btn--sm btn--primary';
+    cloudBtn.textContent = 'Buluta Bağlan';
+    cloudBtn.addEventListener('click', onOpenCloudAuth);
+    headRight?.appendChild(cloudBtn);
+  }
 
   const profileBtn = document.createElement('button');
   profileBtn.type = 'button';
   profileBtn.className = 'btn btn--sm';
-  profileBtn.textContent = 'Profil & Yedek';
+  profileBtn.textContent = isCloudAccount ? 'Profil & Yedek' : 'Profil';
   profileBtn.addEventListener('click', onOpenProfileModal);
   headRight?.appendChild(profileBtn);
   panel.appendChild(head);
@@ -583,13 +621,17 @@ export function renderLobbyView(params: RenderLobbyParams): HTMLDivElement {
   pairToggle.appendChild(sp);
   seatsBox.appendChild(pairToggle);
 
-  // Sağ: Kapışma/Isınma + Kurallar Özeti + Oda Katılımı
+  // Sağ: (Bulutta Kapışma/Isınma) + Kurallar Özeti + Oda Katılımı
   const summaryBox = document.createElement('div');
   summaryBox.className = 'lobby-box';
-  summaryBox.innerHTML = `<div class="lobby-box__title">Maç Modu ve Ayarlar</div>`;
-  summaryBox.appendChild(
-    renderModeSwitch(effectiveRanked, false, onToggleRanked),
-  );
+  summaryBox.innerHTML = `<div class="lobby-box__title">${
+    isCloudAccount ? 'Maç Modu ve Ayarlar' : 'Masa Ayarları'
+  }</div>`;
+  if (isCloudAccount) {
+    summaryBox.appendChild(
+      renderModeSwitch(effectiveRanked, false, onToggleRanked),
+    );
+  }
 
   const summaryList = document.createElement('ul');
   summaryList.className = 'lobby-summary-list';

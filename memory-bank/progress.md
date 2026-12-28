@@ -11,9 +11,10 @@
 ## Tamamlananlar
 - Tüm 5 aşama ve `colokey101` PWA + GitHub Pages dağıtım hazırlığı tamamlandı.
 - P2P kayıt deposu SHA-256 `recordHash`, el-toplam doğrulaması, in-flight tekilleştirme ve bozuk kayıt otomatik onarımı (self-heal) ile sertleştirildi.
-- **11 test dosyasında 91 test** yeşil, `tsc --noEmit` (worker dahil) ve `vite build` (PWA varlıkları dahil) hatasız.
+- **11 test dosyasında 93 test** yeşil, `tsc --noEmit` (worker dahil) ve `vite build` (PWA varlıkları dahil) hatasız.
+- `LICENSE` (GNU GPLv3), `README.md` (`@sematurkoz` & `@velitegin`, sağlayıcı kurulum ve hesap türleri rehberi), varsayılan sunucusuz 3 seçenekli giriş, akıllı sağlayıcı çözümleme, izole sağlayıcı depoları, P2P `Ad-3b2x` ayrımı, karışık oda sıralamasız koruması, artımlı `since` sync, anında baraj kontrolü ve arka plan bot/ses iyileştirmeleri tamamlandı.
 - Aşama 5 sonrası iyileştirmeler tamamlandı: 4×3 sade ayar ekranı + aynı alanda `Gelişmiş Ayarlar`, iki ayrı yandan taş çarpanı (`seri ×10` / `çift ×20`), `add_meld`/`add_pairs` ve `layoff_pair_to_pairs_player` ceza akışları, el sonu döküm mükerrer satır düzeltmesi, sade genel sıralama, 4 ıstakada oda içi mevcut puan, kompakt simetrik `Kal`/`Çık` onay popupı, gölgesiz yüzdelik mobil dostu menü ve iki parçalı dikey menü + yatay oyun desteği.
 
 ## Bilinen Sorunlar / Notlar
 - Node.js v22.14.0 kullanıcı dizinine (`~/.local/node/bin`) kuruldu.
-- Çalışma dizinindeki önceden var olan `README.md` (Fedora kurulum notu) dokunulmadan bırakıldı.
+- Eski Fedora kurulum notu `~/fedora-notlari.md` olarak güvenle taşındı; repo kökünde proje `README.md` ve `LICENSE` (GPLv3) eklendi.

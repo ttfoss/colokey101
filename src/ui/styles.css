@@ -2070,6 +2070,42 @@ body {
   gap: 14px;
 }
 
+.auth-choice-list {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.auth-header-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.auth-header-row .modal-confirm__title {
+  font-size: 19px;
+}
+
+.auth-provider-status {
+  width: 100%;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #cbd5df;
+  text-align: left;
+  padding: 2px 4px;
+}
+
+.auth-provider-status--ok {
+  color: #5ba4f5;
+}
+
+.auth-provider-status--err {
+  color: #f2b84b;
+}
+
 .auth-tabs {
   width: 100%;
   display: grid;

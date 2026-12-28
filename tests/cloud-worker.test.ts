@@ -2,7 +2,19 @@ import { describe, expect, it } from 'vitest';
 import { BOT_CHARACTERS, createStandardRuleConfig } from '../src/config';
 import { buildMatchRecord } from '../src/match/scoring';
 import { MatchParticipantInput, MatchRecord } from '../src/match/types';
-import { CloudSyncClient, MemoryMatchStore } from '../src/storage';
+import {
+  RoomState,
+  SeatSlotState,
+  formatRoomSeatDisplayName,
+  getRoomUniformCloudProvider,
+} from '../src/net';
+import {
+  CloudSyncClient,
+  MemoryMatchStore,
+  formatProviderShortLabel,
+  probeProvider,
+  resolveProviderCandidateUrl,
+} from '../src/storage';
 import {
   D1Database,
   D1PreparedStatement,
@@ -54,9 +66,12 @@ class MockD1Database implements D1Database {
       },
       async all<T = Record<string, unknown>>(): Promise<D1Result<T>> {
         if (q.startsWith('SELECT match_id, payload_json FROM matches')) {
-          const rows = [...db.matches.values()].sort((a, b) =>
-            a.played_at.localeCompare(b.played_at),
-          );
+          const since = q.includes('WHERE created_at >= ?')
+            ? String(bound[0])
+            : null;
+          const rows = [...db.matches.values()]
+            .filter((r) => (since ? r.created_at >= since : true))
+            .sort((a, b) => a.played_at.localeCompare(b.played_at));
           return {
             success: true,
             results: rows.map((r) => ({
@@ -480,5 +495,136 @@ describe('Cloudflare Worker + D1 — Hesap, Kayıt Parolası, Şifre Yönetimi v
     expect(
       (await phoneStore.getAllMatchRecords()).map((r) => r.matchId).sort(),
     ).toEqual(['match-pc-2', 'match-phone-1']);
+  });
+
+  it('kısa sağlayıcı adını (velitegin) otomatik Cloudflare URL olarak çözümler, P2P çakışan adları ve karışık odaları doğru ayırır', async () => {
+    expect(resolveProviderCandidateUrl('velitegin')).toBe(
+      'https://colokey101-api.velitegin.workers.dev',
+    );
+    expect(resolveProviderCandidateUrl('colokey101-api.alivelideli.workers.dev')).toBe(
+      'https://colokey101-api.alivelideli.workers.dev',
+    );
+    expect(
+      formatProviderShortLabel('https://colokey101-api.velitegin.workers.dev'),
+    ).toBe('velitegin');
+
+    const { fetchFn } = createTestHarness();
+    const okProbe = await probeProvider('velitegin', async (url, init) => {
+      if (url === 'https://colokey101-api.velitegin.workers.dev/api/info') {
+        return fetchFn(url, init);
+      }
+      throw new Error('Not found');
+    });
+    expect(okProbe).toEqual({
+      ok: true,
+      serverUrl: 'https://colokey101-api.velitegin.workers.dev',
+      label: 'velitegin',
+      requiresRegisterSecret: true,
+    });
+
+    const missingProbe = await probeProvider('olmayan-saglayici', async () => {
+      throw new Error('NXDOMAIN');
+    });
+    expect(missingProbe.ok).toBe(false);
+    if (!missingProbe.ok) {
+      expect(missingProbe.error).toContain('tam adresini girin');
+    }
+
+    // P2P çakışan kullanıcı adı -> Veli-3b2x ve Veli-9a4f
+    const seat0: SeatSlotState = {
+      seat: 0,
+      controller: 'human',
+      activePlayerId: '3b2x-aaaa-1111',
+      activeDisplayName: 'Veli',
+      startedAsBot: false,
+      originalPlayerId: '3b2x-aaaa-1111',
+      originalDisplayName: 'Veli',
+      creditedPlayerId: '3b2x-aaaa-1111',
+      creditedDisplayName: 'Veli',
+      excludeFromStats: false,
+      connected: true,
+      disconnectedAtMs: null,
+      ready: true,
+      providerUrl: 'https://colokey101-api.velitegin.workers.dev',
+    };
+    const seat1: SeatSlotState = {
+      ...seat0,
+      seat: 1,
+      activePlayerId: '9a4f-bbbb-2222',
+      originalPlayerId: '9a4f-bbbb-2222',
+      creditedPlayerId: '9a4f-bbbb-2222',
+      providerUrl: null,
+    };
+    const seat2: SeatSlotState = {
+      ...seat0,
+      seat: 2,
+      activePlayerId: '7c8d-cccc-3333',
+      activeDisplayName: 'Sema',
+      originalPlayerId: '7c8d-cccc-3333',
+      originalDisplayName: 'Sema',
+      creditedPlayerId: '7c8d-cccc-3333',
+      creditedDisplayName: 'Sema',
+      providerUrl: 'https://colokey101-api.velitegin.workers.dev',
+    };
+    const seat3: SeatSlotState = {
+      seat: 3,
+      controller: 'bot',
+      activePlayerId: null,
+      activeDisplayName: 'Polat Perimdar',
+      startedAsBot: true,
+      originalPlayerId: null,
+      originalDisplayName: null,
+      creditedPlayerId: 'bot-polat-perimdar',
+      creditedDisplayName: 'Polat Perimdar',
+      excludeFromStats: false,
+      connected: true,
+      disconnectedAtMs: null,
+      ready: true,
+    };
+
+    const seats = [seat0, seat1, seat2, seat3] as const;
+    expect(formatRoomSeatDisplayName(seat0, seats)).toBe('Veli-3b2x');
+    expect(formatRoomSeatDisplayName(seat1, seats)).toBe('Veli-9a4f');
+    expect(formatRoomSeatDisplayName(seat2, seats)).toBe('Sema');
+
+    const baseRoom: RoomState = {
+      roomCode: 'TEST12',
+      creatorPlayerId: seat0.activePlayerId!,
+      executorPlayerId: seat0.activePlayerId!,
+      config: createStandardRuleConfig({ ranked: true }),
+      phase: 'lobby',
+      seats: [seat0, seat1, seat2, seat3],
+      playerJoinOrder: {},
+      nextJoinSeq: 1,
+      match: null,
+      finalMatchRecord: null,
+      nextHandReadyPlayerIds: [],
+      botContinueVotes: {},
+      takeoverRequests: [],
+      mola: {
+        requestPlayerIds: [],
+        active: false,
+        endsAtMs: null,
+        readyPlayerIds: [],
+      },
+      lastNotice: null,
+    };
+
+    // seat1 P2P (null) olduğu için karışık oda -> null döner
+    expect(getRoomUniformCloudProvider(baseRoom)).toBeNull();
+
+    // Tüm insanlar aynı sağlayıcıdaysa -> o sağlayıcı URL'si döner
+    const sameProviderRoom: RoomState = {
+      ...baseRoom,
+      seats: [
+        seat0,
+        { ...seat1, providerUrl: 'https://colokey101-api.velitegin.workers.dev' },
+        seat2,
+        seat3,
+      ],
+    };
+    expect(getRoomUniformCloudProvider(sameProviderRoom)).toBe(
+      'https://colokey101-api.velitegin.workers.dev',
+    );
   });
 });

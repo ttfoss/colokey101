@@ -34,6 +34,7 @@ export function createInitialStatsModalState(): StatsModalState {
 export interface RenderStatsModalParams {
   readonly records: readonly MatchRecord[];
   readonly state: StatsModalState;
+  readonly providerLabel?: string | null;
   readonly onStateChange: () => void;
   readonly onClose: () => void;
 }
@@ -214,7 +215,7 @@ function renderSvgChart(
 }
 
 export function renderStatsModal(params: RenderStatsModalParams): HTMLDivElement {
-  const { records, state, onStateChange, onClose } = params;
+  const { records, state, providerLabel, onStateChange, onClose } = params;
 
   const backdrop = document.createElement('div');
   backdrop.className = 'modal-backdrop';
@@ -255,6 +256,12 @@ export function renderStatsModal(params: RenderStatsModalParams): HTMLDivElement
   closeBtn.addEventListener('click', onClose);
 
   head.appendChild(tabsWrap);
+  if (providerLabel) {
+    const provTag = document.createElement('span');
+    provTag.className = 'account-badge';
+    provTag.textContent = providerLabel;
+    head.appendChild(provTag);
+  }
   head.appendChild(closeBtn);
   card.appendChild(head);
 

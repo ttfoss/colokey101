@@ -3,12 +3,17 @@
 ## Mevcut Aşama
 **Aşama 1–5 + Cloudflare Worker + D1 Merkezi Hesap ve Otomatik Eşitleme Altyapısı tamamlandı.**
 
-## Bulut Hesap & Eşitleme Özeti (Cloudflare Worker + D1)
-- `worker/`: Cloudflare Worker + D1 SQLite (`schema.sql`, `wrangler.toml`, `src/index.ts`, `src/d1Types.ts`, `reset-password.sh`, `README.md`) — benzersiz kullanıcı adı + `PBKDF2-SHA256` şifre, `REGISTER_SECRET` kayıt parolası, `HMAC-SHA256` oturum tokenı (`password_version` destekli), şifre değiştirme (`change-password`), yönetici şifre sıfırlama (`admin/reset-password`), sunucu tarafında `verifyMatchRecordIntegrity` doğrulamalı `GET/POST /api/matches` ve tek istekte çift yönlü `/api/matches/sync`.
-- `src/storage/cloudSync.ts`: `VITE_CLOUD_API_URL` üzerinden giriş/kayıt/şifre değiştirme ve sessiz arka plan çift yönlü (offline-first) maç eşitleme.
-- `src/ui/`: `Giriş Yap` / `Kayıt Ol` (`Kayıt Parolası`) + `Hesapsız devam et (Yerel)` giriş penceresi; sade `Profil & Yedek` (oturum durumu, Şifre Değiştir, Çıkış Yap, manuel ilerleme yedeği).
-- `.github/workflows/deploy-pages.yml`: `VITE_CLOUD_API_URL` repo değişkeni üretim derlemesine aktarılır.
-- **Doğrulama:** **11 test dosyasında 91 test yeşil** (`tests/cloud-worker.test.ts` dahil), `tsc --noEmit` (worker dahil) ve `vite build` hatasız.
+## Bulut Hesap & Eşitleme Özeti (Cloudflare Worker + D1 — Varsayılan Sunucusuz Sağlayıcı Seçimi)
+- **İlk Açılış ve Sağlayıcı Seçimi (`src/ui/gameApp.ts`, `src/storage/cloudSync.ts`):**
+  - Varsayılan sunucu gömülü değildir; ilk açılışta yalnızca **`Hesap Oluştur`**, **`Giriş Yap`** ve **`P2P Oyna`** seçenekleri çıkar.
+  - Kısa Cloudflare subdomain adı (`velitegin`) girildiğinde otomatik `https://colokey101-api.velitegin.workers.dev/api/info` sorgulanır; bulunamazsa tam adres istenir. `?server=<ad>` davet linki de desteklenir.
+  - Bağlanılan sunucuda `REGISTER_SECRET` varsa açık metin **Kayıt Parolası** alanı otomatik açılır, yoksa gizlenir.
+- **P2P (Sıralamasız) vs Bulut Sağlayıcı (İzole Depolar):**
+  - `P2P Oyna` serbest/sıralamasızdır (sıralama ve bulut eşitleme yalnızca bulut hesaplarında aktiftir); aynı odada çakışan P2P adları `Ad-3b2x` biçiminde ayrılır.
+  - Her bulut sağlayıcı cihazda kendi izole `IndexedDB` deposunu (`okey_101_cloud_<hash>`) kullanır; bulut + P2P veya farklı sağlayıcıların karıştığı odalar otomatik sıralamasız (`Isınma`) oynanır.
+- **Worker (`worker/`):** Artımlı `since` eşitleme (`WHERE created_at >= ?`) eklendi; `PBKDF2-SHA256`, `HMAC-SHA256`, şifre değiştirme, yönetici sıfırlama ve `verifyMatchRecordIntegrity` doğrulaması aktif.
+- **Açık Kaynak & Belgeleme:** `LICENSE` (**GNU GPLv3**) ve `@sematurkoz` + `@velitegin` (`ttfoss`) atıflı [README.md](file:///home/velitegin/.antigravity/README.md) eklendi; eski Fedora notu `~/fedora-notlari.md` olarak korundu.
+- **Doğrulama:** **11 test dosyasında 93 test yeşil**, `tsc --noEmit` (worker dahil) ve `vite build` hatasız.
 
 ## Aşama 5 Kapanış Özeti
 - **Proje Adı, Modlar ve 3 Özel Bot Karakteri (`src/config/`):**

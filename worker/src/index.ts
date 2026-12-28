@@ -637,9 +637,20 @@ export async function handleWorkerRequest(
       }
     }
 
-    const { results } = await env.DB.prepare(
-      'SELECT match_id, payload_json FROM matches ORDER BY played_at ASC',
-    ).all<MatchRow>();
+    const since =
+      typeof body.since === 'string' && body.since.trim().length > 0
+        ? body.since.trim()
+        : null;
+
+    const { results } = since
+      ? await env.DB.prepare(
+          'SELECT match_id, payload_json FROM matches WHERE created_at >= ? ORDER BY played_at ASC',
+        )
+          .bind(since)
+          .all<MatchRow>()
+      : await env.DB.prepare(
+          'SELECT match_id, payload_json FROM matches ORDER BY played_at ASC',
+        ).all<MatchRow>();
 
     const missingRecords: MatchRecord[] = [];
     for (const row of results) {
@@ -656,6 +667,7 @@ export async function handleWorkerRequest(
       uploaded,
       rejected,
       missingRecords,
+      serverNow: new Date().toISOString(),
     });
   }
 

@@ -32,6 +32,8 @@ export interface SeatSlotState {
   readonly disconnectedAtMs: number | null;
   /** Lobide hazır mı? */
   readonly ready: boolean;
+  /** Oyuncunun bağlı olduğu bulut sağlayıcı URL'si (P2P/hesapsız ise null/undefined). */
+  readonly providerUrl?: string | null;
 }
 
 export interface BotContinueVote {
@@ -104,6 +106,7 @@ export type RoomCommand =
       readonly type: 'join_room';
       readonly displayName: string;
       readonly peerId: string;
+      readonly providerUrl?: string | null;
     }
   | { readonly type: 'leave_room' }
   | { readonly type: 'change_seat'; readonly targetSeat: SeatIndex }

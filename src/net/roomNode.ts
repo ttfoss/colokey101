@@ -51,6 +51,10 @@ export interface RoomNodeOptions {
   readonly transport: MeshTransport;
   readonly snapshotStore: RoomSnapshotStorage;
   readonly matchStore: MatchRecordRepository;
+  /** Sağlayıcı URL'si (null = P2P/hesapsız, string = bulut sağlayıcı, undefined = test varsayılanı). */
+  readonly providerUrl?: string | null;
+  /** P2P maç arşivi eşitlemesini aç/kapat (bulut/P2P izolasyonu için). */
+  readonly enableMatchArchiveSync?: boolean;
   readonly rng?: Rng;
   readonly now?: () => number;
   readonly botDelayRangeMs?: readonly [number, number];
@@ -112,6 +116,7 @@ function createHumanSeat(
   seat: SeatIndex,
   playerId: string,
   displayName: string,
+  providerUrl?: string | null,
 ): SeatSlotState {
   return {
     seat,
@@ -127,7 +132,49 @@ function createHumanSeat(
     connected: true,
     disconnectedAtMs: null,
     ready: false,
+    ...(providerUrl !== undefined ? { providerUrl } : {}),
   };
+}
+
+/**
+ * Odadaki tüm insan koltukları aynı bulut sağlayıcısındaysa o URL'yi döndürür;
+ * P2P (hesapsız) veya farklı sağlayıcıdan oyuncu varsa null (karışık/sıralamasız oda) döner.
+ */
+export function getRoomUniformCloudProvider(state: RoomState): string | null {
+  const humanSeats = state.seats.filter(
+    (s) => s.controller === 'human' || s.controller === 'temp_bot',
+  );
+  if (humanSeats.length === 0) return null;
+  const firstUrl = humanSeats[0]?.providerUrl?.trim() ?? '';
+  if (!firstUrl) return null;
+  for (const s of humanSeats) {
+    if ((s.providerUrl?.trim() ?? '') !== firstUrl) return null;
+  }
+  return firstUrl;
+}
+
+/**
+ * Aynı odada aynı görünen ada sahip P2P oyuncuları varsa `Ad-3b2x` biçiminde ayırt eder.
+ */
+export function formatRoomSeatDisplayName(
+  seat: SeatSlotState,
+  allSeats: readonly SeatSlotState[],
+): string {
+  const baseName = seat.activeDisplayName;
+  if (seat.controller !== 'human' || !seat.activePlayerId) return baseName;
+  const norm = baseName.trim().toLocaleLowerCase('tr-TR');
+  const duplicates = allSeats.filter(
+    (s) =>
+      s.controller === 'human' &&
+      s.activePlayerId !== null &&
+      s.activeDisplayName.trim().toLocaleLowerCase('tr-TR') === norm,
+  );
+  if (duplicates.length <= 1) return baseName;
+  const shortId = seat.activePlayerId
+    .replace(/[^a-zA-Z0-9]/g, '')
+    .slice(0, 4)
+    .toLowerCase();
+  return shortId ? `${baseName}-${shortId}` : baseName;
 }
 
 function createBotSeat(seat: SeatIndex, bot: BotCharacter): SeatSlotState {
@@ -210,6 +257,8 @@ export class RoomNode {
   private readonly transport: MeshTransport;
   private readonly snapshotStore: RoomSnapshotStorage;
   private readonly matchStore: MatchRecordRepository;
+  private readonly providerUrl: string | null | undefined;
+  private readonly enableMatchArchiveSync: boolean;
   private readonly matchSync: MatchArchiveSyncController;
   private readonly rng: Rng;
   private readonly now: () => number;
@@ -256,6 +305,8 @@ export class RoomNode {
     this.transport = options.transport;
     this.snapshotStore = options.snapshotStore;
     this.matchStore = options.matchStore;
+    this.providerUrl = options.providerUrl;
+    this.enableMatchArchiveSync = options.enableMatchArchiveSync ?? true;
     this.rng = options.rng ?? Math.random;
     this.now = options.now ?? (() => Date.now());
     this.botDelayRangeMs = options.botDelayRangeMs ?? [1000, 1900];
@@ -397,7 +448,12 @@ export class RoomNode {
       this.currentEpoch = stored.epoch;
     } else if (this.isCreator) {
       const seats: [SeatSlotState, SeatSlotState, SeatSlotState, SeatSlotState] = [
-        createHumanSeat(0, this.profile.playerId, this.profile.displayName),
+        createHumanSeat(
+          0,
+          this.profile.playerId,
+          this.profile.displayName,
+          this.providerUrl,
+        ),
         createEmptySeat(1),
         createEmptySeat(2),
         createEmptySeat(3),
@@ -630,7 +686,9 @@ export class RoomNode {
       latestEnvelope: this.getBestLocalEnvelope(),
     });
 
-    void this.matchSync.onPeerConnected(remotePeerId);
+    if (this.enableMatchArchiveSync) {
+      void this.matchSync.onPeerConnected(remotePeerId);
+    }
     this.emitChange();
   }
 
@@ -889,6 +947,9 @@ export class RoomNode {
           type: 'join_room',
           displayName: this.profile.displayName,
           peerId: this.transport.peerId,
+          ...(this.providerUrl !== undefined
+            ? { providerUrl: this.providerUrl }
+            : {}),
         });
       } else if (st.phase === 'playing' || st.phase === 'paused') {
         const isReturning = st.seats.some(
@@ -1734,6 +1795,9 @@ export class RoomNode {
                       : s.creditedDisplayName,
                   connected: true,
                   disconnectedAtMs: null,
+                  ...(cmd.providerUrl !== undefined
+                    ? { providerUrl: cmd.providerUrl }
+                    : {}),
                 }
               : s,
           ) as [SeatSlotState, SeatSlotState, SeatSlotState, SeatSlotState];
@@ -1770,7 +1834,12 @@ export class RoomNode {
 
         const nextSeats = withOrder.seats.map((s, i) =>
           i === emptyIdx
-            ? createHumanSeat(s.seat, actorPlayerId, cmd.displayName)
+            ? createHumanSeat(
+                s.seat,
+                actorPlayerId,
+                cmd.displayName,
+                cmd.providerUrl,
+              )
             : s,
         ) as [SeatSlotState, SeatSlotState, SeatSlotState, SeatSlotState];
 
@@ -1838,6 +1907,7 @@ export class RoomNode {
                 cmd.targetSeat,
                 actorPlayerId,
                 mine.activeDisplayName,
+                mine.providerUrl,
               ),
               ready: false,
             };
@@ -1952,7 +2022,12 @@ export class RoomNode {
         }
         const nextSeats = st.seats.map((s) => {
           if (s.controller === 'human' && s.activePlayerId && s.connected) {
-            return createHumanSeat(s.seat, s.activePlayerId, s.activeDisplayName);
+            return createHumanSeat(
+              s.seat,
+              s.activePlayerId,
+              s.activeDisplayName,
+              s.providerUrl,
+            );
           }
           return createEmptySeat(s.seat);
         }) as [SeatSlotState, SeatSlotState, SeatSlotState, SeatSlotState];
@@ -2662,6 +2737,13 @@ export class RoomNode {
     if (!rec) return;
     if (this.savedMatchIds.has(rec.matchId)) return;
     this.savedMatchIds.add(rec.matchId);
+    // Sağlayıcı açıkça verilmişse (uygulama modu): yalnızca tüm insanlar aynı bulut sağlayıcısındaysa ve Kapışma ise kaydedilir
+    if (this.providerUrl !== undefined) {
+      const uniform = getRoomUniformCloudProvider(state);
+      if (!this.providerUrl || uniform !== this.providerUrl || !rec.isRanked) {
+        return;
+      }
+    }
     void this.matchStore.saveMatchRecord(rec);
   }
 

@@ -1,8 +1,14 @@
+import { sha256Hex } from '../core/hash';
 import { MatchRecord } from '../match/types';
-import { MatchRecordRepository } from './matchStore';
+import {
+  IndexedDbMatchStore,
+  MatchRecordRepository,
+  MemoryMatchStore,
+} from './matchStore';
 import { KeyValueStorageLike } from './profileStore';
 
 export interface CloudSession {
+  readonly serverUrl: string;
   readonly token: string;
   readonly playerId: string;
   readonly username: string;
@@ -14,6 +20,15 @@ export type CloudAuthResult =
   | { readonly ok: true; readonly session: CloudSession }
   | { readonly ok: false; readonly error: string };
 
+export type ProviderProbeResult =
+  | {
+      readonly ok: true;
+      readonly serverUrl: string;
+      readonly label: string;
+      readonly requiresRegisterSecret: boolean;
+    }
+  | { readonly ok: false; readonly error: string };
+
 export interface CloudSyncResult {
   readonly ok: boolean;
   readonly uploaded: number;
@@ -22,7 +37,7 @@ export interface CloudSyncResult {
 }
 
 const SESSION_STORAGE_KEY = 'colokey101_cloud_session_v1';
-const SYNCED_IDS_STORAGE_KEY = 'colokey101_cloud_synced_ids_v1';
+const LAST_PROVIDER_STORAGE_KEY = 'colokey101_last_provider_v1';
 
 function getDefaultStorage(): KeyValueStorageLike | null {
   try {
@@ -35,15 +50,91 @@ function getDefaultStorage(): KeyValueStorageLike | null {
   return null;
 }
 
-export function getConfiguredCloudApiUrl(): string {
+export function normalizeServerUrl(url: string): string {
+  return url.trim().replace(/\/+$/, '');
+}
+
+/**
+ * Kısa Cloudflare subdomain adlarını ("velitegin" -> "https://colokey101-api.velitegin.workers.dev")
+ * veya tam URL'leri normalize eder.
+ */
+export function resolveProviderCandidateUrl(rawInput: string): string | null {
+  const trimmed = rawInput.trim();
+  if (!trimmed) return null;
+
+  // Yalnızca kısa ad (ör. "velitegin", "alivelideli")
+  if (/^[a-z0-9][a-z0-9-]{0,62}$/i.test(trimmed)) {
+    return `https://colokey101-api.${trimmed.toLowerCase()}.workers.dev`;
+  }
+
+  let candidate = trimmed;
+  if (!/^https?:\/\//i.test(candidate)) {
+    if (!candidate.includes('.')) return null;
+    candidate = `https://${candidate}`;
+  }
+
   try {
-    const env = (
-      import.meta as unknown as { env?: Record<string, string | undefined> }
-    ).env;
-    const raw = env?.VITE_CLOUD_API_URL ?? '';
-    return raw.trim().replace(/\/+$/, '');
+    const parsed = new URL(candidate);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+      return null;
+    }
+    return `${parsed.origin}${parsed.pathname}`.replace(/\/+$/, '');
+  } catch {
+    return null;
+  }
+}
+
+export function formatProviderShortLabel(serverUrl: string): string {
+  const norm = normalizeServerUrl(serverUrl);
+  try {
+    const host = new URL(norm).hostname.toLowerCase();
+    const m = /^colokey101-api\.([a-z0-9-]+)\.workers\.dev$/.exec(host);
+    if (m && m[1]) return m[1];
+    return host;
+  } catch {
+    return norm;
+  }
+}
+
+export function getProviderHashPrefix(serverUrl: string): string {
+  return sha256Hex(normalizeServerUrl(serverUrl).toLowerCase()).slice(0, 12);
+}
+
+/**
+ * Her bulut sağlayıcı için cihazda tamamen izole IndexedDB veritabanı oluşturur.
+ */
+export function createProviderMatchStore(
+  serverUrl: string,
+): MatchRecordRepository {
+  const dbName = `okey_101_cloud_${getProviderHashPrefix(serverUrl)}`;
+  if (typeof indexedDB === 'undefined') {
+    return new MemoryMatchStore();
+  }
+  return new IndexedDbMatchStore({ dbName });
+}
+
+export function loadSavedProviderInput(
+  storage: KeyValueStorageLike | null = getDefaultStorage(),
+): string {
+  if (!storage) return '';
+  try {
+    return storage.getItem(LAST_PROVIDER_STORAGE_KEY)?.trim() ?? '';
   } catch {
     return '';
+  }
+}
+
+export function saveProviderInput(
+  input: string,
+  storage: KeyValueStorageLike | null = getDefaultStorage(),
+): void {
+  if (!storage) return;
+  try {
+    const clean = input.trim();
+    if (clean) storage.setItem(LAST_PROVIDER_STORAGE_KEY, clean);
+    else storage.removeItem(LAST_PROVIDER_STORAGE_KEY);
+  } catch {
+    // Sessizce yoksay
   }
 }
 
@@ -56,6 +147,8 @@ export function loadCloudSession(
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<CloudSession>;
     if (
+      typeof parsed.serverUrl !== 'string' ||
+      parsed.serverUrl.trim().length === 0 ||
       typeof parsed.token !== 'string' ||
       parsed.token.length === 0 ||
       typeof parsed.playerId !== 'string' ||
@@ -66,6 +159,7 @@ export function loadCloudSession(
       return null;
     }
     return {
+      serverUrl: normalizeServerUrl(parsed.serverUrl),
       token: parsed.token,
       playerId: parsed.playerId,
       username: parsed.username,
@@ -98,18 +192,26 @@ export function clearCloudSession(
   if (!storage) return;
   try {
     storage.removeItem(SESSION_STORAGE_KEY);
-    storage.removeItem(SYNCED_IDS_STORAGE_KEY);
   } catch {
     // Sessizce yoksay
   }
 }
 
+function getSyncedIdsKey(serverUrl: string): string {
+  return `colokey101_cloud_synced_${getProviderHashPrefix(serverUrl)}`;
+}
+
+function getSinceKey(serverUrl: string): string {
+  return `colokey101_cloud_since_${getProviderHashPrefix(serverUrl)}`;
+}
+
 function loadSyncedIds(
+  serverUrl: string,
   storage: KeyValueStorageLike | null,
 ): Set<string> {
   if (!storage) return new Set<string>();
   try {
-    const raw = storage.getItem(SYNCED_IDS_STORAGE_KEY);
+    const raw = storage.getItem(getSyncedIdsKey(serverUrl));
     if (!raw) return new Set<string>();
     const arr = JSON.parse(raw) as unknown;
     if (!Array.isArray(arr)) return new Set<string>();
@@ -120,12 +222,39 @@ function loadSyncedIds(
 }
 
 function saveSyncedIds(
+  serverUrl: string,
   ids: ReadonlySet<string>,
   storage: KeyValueStorageLike | null,
 ): void {
   if (!storage) return;
   try {
-    storage.setItem(SYNCED_IDS_STORAGE_KEY, JSON.stringify([...ids]));
+    storage.setItem(getSyncedIdsKey(serverUrl), JSON.stringify([...ids]));
+  } catch {
+    // Sessizce yoksay
+  }
+}
+
+function loadSinceCursor(
+  serverUrl: string,
+  storage: KeyValueStorageLike | null,
+): string | null {
+  if (!storage) return null;
+  try {
+    const val = storage.getItem(getSinceKey(serverUrl));
+    return val && val.trim().length > 0 ? val.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveSinceCursor(
+  serverUrl: string,
+  since: string,
+  storage: KeyValueStorageLike | null,
+): void {
+  if (!storage) return;
+  try {
+    storage.setItem(getSinceKey(serverUrl), since);
   } catch {
     // Sessizce yoksay
   }
@@ -137,7 +266,7 @@ export type FetchLike = (
 ) => Promise<Response>;
 
 export interface CloudSyncClientOptions {
-  readonly baseUrl?: string;
+  readonly baseUrl: string;
   readonly fetchFn?: FetchLike;
   readonly storage?: KeyValueStorageLike | null;
 }
@@ -154,23 +283,48 @@ interface AuthResponseJson {
   };
 }
 
+export async function probeProvider(
+  rawInput: string,
+  fetchFn?: FetchLike,
+): Promise<ProviderProbeResult> {
+  const candidate = resolveProviderCandidateUrl(rawInput);
+  if (!candidate) {
+    return {
+      ok: false,
+      error: 'Sağlayıcı bulunamadı. Lütfen sağlayıcının tam adresini girin.',
+    };
+  }
+  const client = new CloudSyncClient({ baseUrl: candidate, fetchFn });
+  const info = await client.getInfo();
+  if (!info.ok) {
+    return {
+      ok: false,
+      error: 'Sağlayıcı bulunamadı. Lütfen sağlayıcının tam adresini girin.',
+    };
+  }
+  return {
+    ok: true,
+    serverUrl: candidate,
+    label: formatProviderShortLabel(candidate),
+    requiresRegisterSecret: info.requiresRegisterSecret,
+  };
+}
+
 export class CloudSyncClient {
   readonly baseUrl: string;
   private readonly fetchFn: FetchLike | null;
   private readonly storage: KeyValueStorageLike | null;
   private syncInFlight: Promise<CloudSyncResult> | null = null;
 
-  constructor(options?: CloudSyncClientOptions) {
-    this.baseUrl = (options?.baseUrl ?? getConfiguredCloudApiUrl())
-      .trim()
-      .replace(/\/+$/, '');
+  constructor(options: CloudSyncClientOptions) {
+    this.baseUrl = normalizeServerUrl(options.baseUrl);
     this.fetchFn =
-      options?.fetchFn ??
+      options.fetchFn ??
       (typeof globalThis.fetch === 'function'
         ? (input, init) => globalThis.fetch(input, init)
         : null);
     this.storage =
-      options?.storage !== undefined ? options.storage : getDefaultStorage();
+      options.storage !== undefined ? options.storage : getDefaultStorage();
   }
 
   isConfigured(): boolean {
@@ -182,7 +336,7 @@ export class CloudSyncClient {
     | { readonly ok: false; readonly error: string }
   > {
     if (!this.isConfigured() || !this.fetchFn) {
-      return { ok: false, error: 'Bulut sunucusu yapılandırılmamış.' };
+      return { ok: false, error: 'Sağlayıcı adresi geçersiz.' };
     }
     try {
       const res = await this.fetchFn(`${this.baseUrl}/api/info`, {
@@ -196,7 +350,7 @@ export class CloudSyncClient {
       if (!res.ok || !data.ok) {
         return {
           ok: false,
-          error: data.error ?? 'Sunucuya ulaşılamadı.',
+          error: data.error ?? 'Sağlayıcıya ulaşılamadı.',
         };
       }
       return {
@@ -204,7 +358,7 @@ export class CloudSyncClient {
         requiresRegisterSecret: Boolean(data.requiresRegisterSecret),
       };
     } catch {
-      return { ok: false, error: 'Sunucuya bağlanılamadı.' };
+      return { ok: false, error: 'Sağlayıcıya bağlanılamadı.' };
     }
   }
 
@@ -229,6 +383,7 @@ export class CloudSyncClient {
     return {
       ok: true,
       session: {
+        serverUrl: this.baseUrl,
         token: data.token,
         playerId: data.user.playerId,
         username: data.user.username,
@@ -244,7 +399,7 @@ export class CloudSyncClient {
     readonly registerSecret?: string;
   }): Promise<CloudAuthResult> {
     if (!this.isConfigured() || !this.fetchFn) {
-      return { ok: false, error: 'Bulut sunucusu yapılandırılmamış.' };
+      return { ok: false, error: 'Sağlayıcı adresi geçersiz.' };
     }
     try {
       const res = await this.fetchFn(`${this.baseUrl}/api/auth/register`, {
@@ -255,7 +410,7 @@ export class CloudSyncClient {
       const data = (await res.json()) as AuthResponseJson;
       return this.parseAuthResponse(res, data);
     } catch {
-      return { ok: false, error: 'Sunucuya bağlanılamadı. İnternetini kontrol et.' };
+      return { ok: false, error: 'Sağlayıcıya bağlanılamadı. İnternetini kontrol et.' };
     }
   }
 
@@ -264,7 +419,7 @@ export class CloudSyncClient {
     readonly password: string;
   }): Promise<CloudAuthResult> {
     if (!this.isConfigured() || !this.fetchFn) {
-      return { ok: false, error: 'Bulut sunucusu yapılandırılmamış.' };
+      return { ok: false, error: 'Sağlayıcı adresi geçersiz.' };
     }
     try {
       const res = await this.fetchFn(`${this.baseUrl}/api/auth/login`, {
@@ -275,7 +430,7 @@ export class CloudSyncClient {
       const data = (await res.json()) as AuthResponseJson;
       return this.parseAuthResponse(res, data);
     } catch {
-      return { ok: false, error: 'Sunucuya bağlanılamadı. İnternetini kontrol et.' };
+      return { ok: false, error: 'Sağlayıcıya bağlanılamadı. İnternetini kontrol et.' };
     }
   }
 
@@ -287,7 +442,7 @@ export class CloudSyncClient {
     },
   ): Promise<CloudAuthResult> {
     if (!this.isConfigured() || !this.fetchFn) {
-      return { ok: false, error: 'Bulut sunucusu yapılandırılmamış.' };
+      return { ok: false, error: 'Sağlayıcı adresi geçersiz.' };
     }
     try {
       const res = await this.fetchFn(
@@ -304,7 +459,7 @@ export class CloudSyncClient {
       const data = (await res.json()) as AuthResponseJson;
       return this.parseAuthResponse(res, data);
     } catch {
-      return { ok: false, error: 'Sunucuya bağlanılamadı.' };
+      return { ok: false, error: 'Sağlayıcıya bağlanılamadı.' };
     }
   }
 
@@ -328,9 +483,9 @@ export class CloudSyncClient {
         return { ok: false, unauthorized: true };
       }
       if (!res.ok) return { ok: false };
-      const synced = loadSyncedIds(this.storage);
+      const synced = loadSyncedIds(this.baseUrl, this.storage);
       synced.add(record.matchId);
-      saveSyncedIds(synced, this.storage);
+      saveSyncedIds(this.baseUrl, synced, this.storage);
       return { ok: true };
     } catch {
       return { ok: false };
@@ -350,11 +505,15 @@ export class CloudSyncClient {
     const task = (async (): Promise<CloudSyncResult> => {
       try {
         const localRecords = await matchStore.getAllMatchRecords();
-        const syncedIds = loadSyncedIds(this.storage);
+        const syncedIds = loadSyncedIds(this.baseUrl, this.storage);
         const knownIds = localRecords.map((r) => r.matchId);
         const unsyncedRecords = localRecords.filter(
           (r) => !syncedIds.has(r.matchId),
         );
+        const since =
+          localRecords.length > 0
+            ? loadSinceCursor(this.baseUrl, this.storage)
+            : null;
 
         const res = await fetchFn(`${this.baseUrl}/api/matches/sync`, {
           method: 'POST',
@@ -365,6 +524,7 @@ export class CloudSyncClient {
           body: JSON.stringify({
             knownIds,
             records: unsyncedRecords,
+            ...(since ? { since } : {}),
           }),
         });
 
@@ -379,6 +539,7 @@ export class CloudSyncClient {
           ok?: boolean;
           uploaded?: number;
           missingRecords?: MatchRecord[];
+          serverNow?: string;
         };
         if (!data.ok) {
           return { ok: false, uploaded: 0, downloaded: 0 };
@@ -397,7 +558,10 @@ export class CloudSyncClient {
         for (const r of missing) {
           if (typeof r.matchId === 'string') syncedIds.add(r.matchId);
         }
-        saveSyncedIds(syncedIds, this.storage);
+        saveSyncedIds(this.baseUrl, syncedIds, this.storage);
+        if (typeof data.serverNow === 'string' && data.serverNow.length > 0) {
+          saveSinceCursor(this.baseUrl, data.serverNow, this.storage);
+        }
 
         return {
           ok: true,
