@@ -1,6 +1,21 @@
-import { UI_THEME } from './theme';
+import { NumberTile } from '../core/types';
+import {
+  TILE_COLOR_PALETTE,
+  TileLabelMode,
+  UI_THEME,
+  getTileBadgeGlyph,
+} from './theme';
 
 const LAST_YT_URL_KEY = 'colokey101_last_yt_url_v1';
+
+export interface YouTubeTableHudSnapshot {
+  readonly deckCount: number;
+  readonly canDrawDeck: boolean;
+  readonly indicator: NumberTile;
+  readonly labelMode: TileLabelMode;
+  readonly requiredPoints: number;
+  readonly requiredPairs: number;
+}
 
 export interface ParsedYouTubeSource {
   readonly embedUrl: string;
@@ -108,6 +123,7 @@ export interface YouTubePopupController {
   readonly open: () => void;
   readonly toggle: () => void;
   readonly close: () => void;
+  readonly updateHud: (hud: YouTubeTableHudSnapshot | null) => void;
   readonly isOpen: () => boolean;
   readonly isPlaying: () => boolean;
   readonly destroy: () => void;
@@ -116,26 +132,35 @@ export interface YouTubePopupController {
 export function createYouTubePopupController(opts: {
   readonly layer: HTMLDivElement;
   readonly clientToStage: (x: number, y: number) => { x: number; y: number };
+  readonly onDrawDeck?: () => void;
   readonly onStateChange?: () => void;
 }): YouTubePopupController {
-  const { layer, clientToStage, onStateChange } = opts;
+  const { layer, clientToStage, onDrawDeck, onStateChange } = opts;
 
   let popupEl: HTMLDivElement | null = null;
   let iframeEl: HTMLIFrameElement | null = null;
+  let barEl: HTMLFormElement | null = null;
+  let linkBtnEl: HTMLButtonElement | null = null;
+  let hudDeckBtn: HTMLButtonElement | null = null;
+  let hudIndEl: HTMLSpanElement | null = null;
+  let hudLimitsEl: HTMLDivElement | null = null;
+
   let isPopupOpen = false;
   let isMinimized = false;
+  let isLinkBarOpen = true;
   let currentEmbedUrl: string | null = null;
+  let latestHud: YouTubeTableHudSnapshot | null = null;
 
-  // Sabit 1280x720 sahne koordinatları (alt ıstakayı kapatmayacak şekilde üst-orta)
-  let boxX = 430;
-  let boxY = 52;
-  let boxW = 420;
-  let boxH = 282;
+  // Masa ortasında doğal konum (alt ıstakayı ve 4 köşeyi kapatmaz)
+  let boxX = 420;
+  let boxY = 104;
+  let boxW = 440;
+  let boxH = 280;
 
-  const MIN_W = 250;
-  const MAX_W = 760;
+  const MIN_W = 290;
+  const MAX_W = 780;
   const MIN_H = 186;
-  const MAX_H = 468;
+  const MAX_H = 472;
 
   let moveDrag: {
     pointerId: number;
@@ -156,8 +181,9 @@ export function createYouTubePopupController(opts: {
   const clampGeometry = (): void => {
     boxW = Math.max(MIN_W, Math.min(MAX_W, Math.round(boxW)));
     boxH = Math.max(MIN_H, Math.min(MAX_H, Math.round(boxH)));
-    boxX = Math.max(8, Math.min(UI_THEME.stageWidth - boxW - 8, Math.round(boxX)));
-    boxY = Math.max(8, Math.min(UI_THEME.stageHeight - 48, Math.round(boxY)));
+    const curW = isMinimized ? 290 : boxW;
+    boxX = Math.max(8, Math.min(UI_THEME.stageWidth - curW - 8, Math.round(boxX)));
+    boxY = Math.max(8, Math.min(UI_THEME.stageHeight - 44, Math.round(boxY)));
   };
 
   const applyGeometry = (): void => {
@@ -165,9 +191,50 @@ export function createYouTubePopupController(opts: {
     clampGeometry();
     popupEl.style.left = `${boxX}px`;
     popupEl.style.top = `${boxY}px`;
-    popupEl.style.width = isMinimized ? '210px' : `${boxW}px`;
+    popupEl.style.width = isMinimized ? '290px' : `${boxW}px`;
     popupEl.style.height = isMinimized ? '38px' : `${boxH}px`;
     popupEl.classList.toggle('yt-popup--minimized', isMinimized);
+  };
+
+  const syncLinkBarVisibility = (): void => {
+    if (barEl) {
+      barEl.classList.toggle('is-collapsed', !isLinkBarOpen);
+    }
+    if (linkBtnEl) {
+      linkBtnEl.classList.toggle('yt-popup__icon-btn--active', isLinkBarOpen);
+    }
+  };
+
+  const renderHudInPlace = (): void => {
+    if (!latestHud) return;
+    if (hudDeckBtn) {
+      hudDeckBtn.textContent = String(latestHud.deckCount);
+      hudDeckBtn.classList.toggle(
+        'yt-hud__deck--can-draw',
+        latestHud.canDrawDeck,
+      );
+      hudDeckBtn.title = latestHud.canDrawDeck
+        ? `Desteden taş çek (${latestHud.deckCount} taş kaldı)`
+        : `Destede kalan taş: ${latestHud.deckCount}`;
+    }
+    if (hudIndEl) {
+      const style = TILE_COLOR_PALETTE[latestHud.indicator.color];
+      const glyph = getTileBadgeGlyph(
+        latestHud.indicator.color,
+        latestHud.labelMode,
+      );
+      hudIndEl.title = `Gösterge: ${style.turkishName} ${latestHud.indicator.number}`;
+      hudIndEl.innerHTML = `
+        <span class="yt-hud__ind-num" style="color:${style.hex}">${latestHud.indicator.number}</span>
+        <span class="yt-hud__ind-dot" style="background:${style.hex};color:${style.glyphColor}">${glyph}</span>
+      `;
+    }
+    if (hudLimitsEl) {
+      hudLimitsEl.innerHTML = `
+        <span>Açma ${latestHud.requiredPoints}</span>
+        <span>Çift ${latestHud.requiredPairs}</span>
+      `;
+    }
   };
 
   const handlePointerMove = (e: PointerEvent): void => {
@@ -206,7 +273,7 @@ export function createYouTubePopupController(opts: {
     el.className = 'yt-popup';
     el.addEventListener('click', (e) => e.stopPropagation());
 
-    // Başlık (sürükleme çubuğu + küçült/büyüt + kapat)
+    // Tek kompakt üst çubuk: Deste + Gösterge + Barajlar + Link / Küçült / Kapat
     const head = document.createElement('div');
     head.className = 'yt-popup__head';
     head.addEventListener('pointerdown', (e) => {
@@ -223,16 +290,66 @@ export function createYouTubePopupController(opts: {
       el.classList.add('yt-popup--interacting');
     });
 
-    const title = document.createElement('span');
-    title.className = 'yt-popup__title';
-    title.textContent = '▶ YouTube';
+    const hudWrap = document.createElement('div');
+    hudWrap.className = 'yt-popup__hud';
+
+    const deckPill = document.createElement('button');
+    deckPill.type = 'button';
+    deckPill.className = 'yt-hud__deck';
+    deckPill.textContent = '0';
+    deckPill.addEventListener('click', (e) => {
+      e.stopPropagation();
+      onDrawDeck?.();
+    });
+    hudDeckBtn = deckPill;
+
+    const indPill = document.createElement('span');
+    indPill.className = 'yt-hud__ind';
+    hudIndEl = indPill;
+
+    const limitsWrap = document.createElement('div');
+    limitsWrap.className = 'yt-hud__limits';
+    hudLimitsEl = limitsWrap;
+
+    hudWrap.appendChild(deckPill);
+    hudWrap.appendChild(indPill);
+    hudWrap.appendChild(limitsWrap);
 
     const headBtns = document.createElement('div');
     headBtns.className = 'yt-popup__head-btns';
 
+    const linkBtn = document.createElement('button');
+    linkBtn.type = 'button';
+    linkBtn.className = 'yt-popup__icon-btn';
+    linkBtn.title = 'YouTube linki gir / değiştir';
+    linkBtn.setAttribute('aria-label', 'YouTube linkini aç veya gizle');
+    linkBtn.innerHTML = `
+      <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
+        <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
+      </svg>
+    `;
+    linkBtn.addEventListener('click', () => {
+      if (isMinimized) {
+        isMinimized = false;
+        isLinkBarOpen = true;
+        minBtn.textContent = '−';
+        applyGeometry();
+      } else {
+        isLinkBarOpen = !isLinkBarOpen;
+      }
+      syncLinkBarVisibility();
+      if (isLinkBarOpen) {
+        urlInput.focus();
+        urlInput.select();
+      }
+    });
+    linkBtnEl = linkBtn;
+
     const minBtn = document.createElement('button');
     minBtn.type = 'button';
     minBtn.className = 'yt-popup__icon-btn';
+    minBtn.dataset.ytRole = 'minimize';
     minBtn.title = 'Küçült / Büyüt';
     minBtn.setAttribute('aria-label', 'Küçült veya büyüt');
     minBtn.textContent = '−';
@@ -252,15 +369,17 @@ export function createYouTubePopupController(opts: {
       close();
     });
 
+    headBtns.appendChild(linkBtn);
     headBtns.appendChild(minBtn);
     headBtns.appendChild(closeBtn);
-    head.appendChild(title);
+    head.appendChild(hudWrap);
     head.appendChild(headBtns);
     el.appendChild(head);
 
-    // URL giriş çubuğu
+    // Açılır/kapanır URL giriş çubuğu (video açılınca otomatik gizlenir)
     const bar = document.createElement('form');
     bar.className = 'yt-popup__bar';
+    barEl = bar;
 
     const urlInput = document.createElement('input');
     urlInput.type = 'text';
@@ -291,13 +410,16 @@ export function createYouTubePopupController(opts: {
     const placeholder = document.createElement('div');
     placeholder.className = 'yt-popup__placeholder';
     placeholder.textContent =
-      'İzlemek veya dinlemek istediğin YouTube linkini yukarıya yapıştırıp "Aç" de.';
+      'YouTube linkini yukarıya yapıştırıp "Aç" dediğinde çubuk otomatik gizlenir ve video tüm alanı kaplar.';
     body.appendChild(placeholder);
 
     const frame = document.createElement('iframe');
     frame.className = 'yt-popup__frame';
     frame.style.display = 'none';
-    frame.setAttribute('allow', 'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture');
+    frame.setAttribute(
+      'allow',
+      'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture',
+    );
     frame.setAttribute('allowfullscreen', 'true');
     frame.setAttribute('referrerpolicy', 'strict-origin-when-cross-origin');
     frame.title = 'YouTube Oynatıcı';
@@ -341,22 +463,39 @@ export function createYouTubePopupController(opts: {
       placeholder.style.display = 'none';
       frame.style.display = 'block';
       frame.src = parsed.embedUrl;
+      // Video açılınca link çubuğunu otomatik kapat ki video maksimum alanı kaplasın
+      isLinkBarOpen = false;
+      syncLinkBarVisibility();
       onStateChange?.();
     });
 
     popupEl = el;
     layer.appendChild(el);
+    syncLinkBarVisibility();
+    renderHudInPlace();
     applyGeometry();
+  };
+
+  const updateHud = (hud: YouTubeTableHudSnapshot | null): void => {
+    latestHud = hud;
+    if (popupEl) {
+      renderHudInPlace();
+    }
   };
 
   const open = (): void => {
     ensurePopupMounted();
     isPopupOpen = true;
     isMinimized = false;
+    isLinkBarOpen = currentEmbedUrl === null;
     if (popupEl) {
       popupEl.style.display = 'flex';
-      const minBtn = popupEl.querySelector<HTMLButtonElement>('.yt-popup__icon-btn');
+      const minBtn = popupEl.querySelector<HTMLButtonElement>(
+        '[data-yt-role="minimize"]',
+      );
       if (minBtn) minBtn.textContent = '−';
+      syncLinkBarVisibility();
+      renderHudInPlace();
       applyGeometry();
     }
     onStateChange?.();
@@ -365,6 +504,7 @@ export function createYouTubePopupController(opts: {
   const close = (): void => {
     isPopupOpen = false;
     isMinimized = false;
+    isLinkBarOpen = true;
     currentEmbedUrl = null;
     if (iframeEl) {
       iframeEl.src = 'about:blank';
@@ -374,19 +514,24 @@ export function createYouTubePopupController(opts: {
       popupEl.remove();
       popupEl = null;
       iframeEl = null;
+      barEl = null;
+      linkBtnEl = null;
+      hudDeckBtn = null;
+      hudIndEl = null;
+      hudLimitsEl = null;
     }
     onStateChange?.();
   };
 
   const toggle = (): void => {
-    if (!isPopupOpen) {
-      open();
-    } else if (isMinimized) {
+    if (!isPopupOpen || isMinimized) {
       open();
     } else {
       isMinimized = true;
       if (popupEl) {
-        const minBtn = popupEl.querySelector<HTMLButtonElement>('.yt-popup__icon-btn');
+        const minBtn = popupEl.querySelector<HTMLButtonElement>(
+          '[data-yt-role="minimize"]',
+        );
         if (minBtn) minBtn.textContent = '▢';
         applyGeometry();
       }
@@ -405,6 +550,7 @@ export function createYouTubePopupController(opts: {
     open,
     toggle,
     close,
+    updateHud,
     isOpen: () => isPopupOpen,
     isPlaying: () => currentEmbedUrl !== null,
     destroy,

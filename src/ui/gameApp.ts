@@ -192,6 +192,17 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
   const ytPopup = createYouTubePopupController({
     layer: mediaLayer,
     clientToStage: stageCtrl.clientToStage,
+    onDrawDeck: () => {
+      const m = getActiveMatch();
+      if (
+        m &&
+        !isGamePaused() &&
+        m.hand.currentSeat === getMySeat() &&
+        m.hand.phase === 'waiting_draw'
+      ) {
+        dispatchHumanDraw('deck');
+      }
+    },
     onStateChange: () => {
       if (screen === 'game' && mountedScreenMode === 'game') {
         renderTableLayer();
@@ -4070,8 +4081,24 @@ self.onmessage = (e) => {
 
   const renderTableLayer = (): void => {
     tableLayer.innerHTML = '';
-    if (screen === 'game' && getActiveMatch()) {
+    const m = getActiveMatch();
+    if (screen === 'game' && m) {
       tableLayer.appendChild(renderTableFelt());
+      const h = m.hand;
+      const mySeat = getMySeat();
+      ytPopup.updateHud({
+        deckCount: h.drawPile.length,
+        canDrawDeck:
+          !isGamePaused() &&
+          h.currentSeat === mySeat &&
+          h.phase === 'waiting_draw',
+        indicator: h.indicator,
+        labelMode: prefs.labelMode,
+        requiredPoints: getRequiredMeldOpenPoints(h, m.config),
+        requiredPairs: getRequiredPairOpenCount(h, m.config),
+      });
+    } else {
+      ytPopup.updateHud(null);
     }
   };
 
