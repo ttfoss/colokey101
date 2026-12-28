@@ -98,6 +98,53 @@ const DICE_SVG = `
   </svg>
 `;
 
+const PERLER_ICON_SVG = `
+  <svg viewBox="0 0 36 26" width="34" height="24" fill="none" aria-hidden="true">
+    <!-- Üst sıra: 3 adet 3'lü per -->
+    <g>
+      <rect x="1.5" y="4" width="3" height="7" rx="0.8" fill="#FBF3DC" />
+      <circle cx="3" cy="8.8" r="0.85" fill="#BF2600" />
+      <rect x="4.9" y="4" width="3" height="7" rx="0.8" fill="#FBF3DC" />
+      <circle cx="6.4" cy="8.8" r="0.85" fill="#BF2600" />
+      <rect x="8.3" y="4" width="3" height="7" rx="0.8" fill="#FBF3DC" />
+      <circle cx="9.8" cy="8.8" r="0.85" fill="#BF2600" />
+    </g>
+    <g>
+      <rect x="13.1" y="4" width="3" height="7" rx="0.8" fill="#FBF3DC" />
+      <circle cx="14.6" cy="8.8" r="0.85" fill="#0049F2" />
+      <rect x="16.5" y="4" width="3" height="7" rx="0.8" fill="#FBF3DC" />
+      <circle cx="18" cy="8.8" r="0.85" fill="#0049F2" />
+      <rect x="19.9" y="4" width="3" height="7" rx="0.8" fill="#FBF3DC" />
+      <circle cx="21.4" cy="8.8" r="0.85" fill="#0049F2" />
+    </g>
+    <g>
+      <rect x="24.7" y="4" width="3" height="7" rx="0.8" fill="#FBF3DC" />
+      <circle cx="26.2" cy="8.8" r="0.85" fill="#000000" />
+      <rect x="28.1" y="4" width="3" height="7" rx="0.8" fill="#FBF3DC" />
+      <circle cx="29.6" cy="8.8" r="0.85" fill="#BF2600" />
+      <rect x="31.5" y="4" width="3" height="7" rx="0.8" fill="#FBF3DC" />
+      <circle cx="33" cy="8.8" r="0.85" fill="#0049F2" />
+    </g>
+    <!-- Alt sıra: 2 adet 3'lü per -->
+    <g>
+      <rect x="6.5" y="14.5" width="3" height="7" rx="0.8" fill="#FBF3DC" />
+      <circle cx="8" cy="19.3" r="0.85" fill="#000000" />
+      <rect x="9.9" y="14.5" width="3" height="7" rx="0.8" fill="#FBF3DC" />
+      <circle cx="11.4" cy="19.3" r="0.85" fill="#000000" />
+      <rect x="13.3" y="14.5" width="3" height="7" rx="0.8" fill="#FBF3DC" />
+      <circle cx="14.8" cy="19.3" r="0.85" fill="#000000" />
+    </g>
+    <g>
+      <rect x="19.7" y="14.5" width="3" height="7" rx="0.8" fill="#FBF3DC" />
+      <circle cx="21.2" cy="19.3" r="0.85" fill="#D99B00" />
+      <rect x="23.1" y="14.5" width="3" height="7" rx="0.8" fill="#FBF3DC" />
+      <circle cx="24.6" cy="19.3" r="0.85" fill="#D99B00" />
+      <rect x="26.5" y="14.5" width="3" height="7" rx="0.8" fill="#FBF3DC" />
+      <circle cx="28" cy="19.3" r="0.85" fill="#D99B00" />
+    </g>
+  </svg>
+`;
+
 const EYE_SVG = `
   <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
     <path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7-11-7-11-7z" />
@@ -1444,7 +1491,7 @@ self.onmessage = (e) => {
     clientX: number,
     clientY: number,
   ): string | null => {
-    const items = tableLayer.querySelectorAll<HTMLElement>('.panel-meld-item');
+    const items = overlayLayer.querySelectorAll<HTMLElement>('.panel-meld-item');
     for (const el of items) {
       const rect = el.getBoundingClientRect();
       if (
@@ -1463,7 +1510,7 @@ self.onmessage = (e) => {
     clientX: number,
     clientY: number,
   ): SeatIndex | null => {
-    const body = tableLayer.querySelector<HTMLElement>(
+    const body = overlayLayer.querySelector<HTMLElement>(
       '.meld-panel__body[data-panel-pair-seat]',
     );
     if (!body) return null;
@@ -1512,6 +1559,9 @@ self.onmessage = (e) => {
       .querySelectorAll('.tile--dragging-source')
       .forEach((el) => el.classList.remove('tile--dragging-source'));
     tableLayer
+      .querySelectorAll('.is-hovered')
+      .forEach((el) => el.classList.remove('is-hovered'));
+    overlayLayer
       .querySelectorAll('.is-hovered')
       .forEach((el) => el.classList.remove('is-hovered'));
   };
@@ -1596,14 +1646,14 @@ self.onmessage = (e) => {
 
     if (dragState.hoverPanelTarget !== panelTarget) {
       if (dragState.hoverPanelTarget !== null) {
-        tableLayer
+        overlayLayer
           .querySelector(
             `.panel-meld-item[data-panel-target="${dragState.hoverPanelTarget}"]`,
           )
           ?.classList.remove('is-hovered');
       }
       if (panelTarget !== null) {
-        tableLayer
+        overlayLayer
           .querySelector(`.panel-meld-item[data-panel-target="${panelTarget}"]`)
           ?.classList.add('is-hovered');
       }
@@ -1611,7 +1661,7 @@ self.onmessage = (e) => {
     }
 
     if (dragState.hoverPanelPairSeat !== panelPairSeat) {
-      tableLayer
+      overlayLayer
         .querySelector('.meld-panel__body[data-panel-pair-seat]')
         ?.classList.toggle('is-hovered', panelPairSeat !== null);
       dragState.hoverPanelPairSeat = panelPairSeat;
@@ -2190,186 +2240,183 @@ self.onmessage = (e) => {
     return panel;
   };
 
-  // --- KÜÇÜK OYLAMALAR DÜĞMESİ & AÇILIR PENCERE (YALNIZCA ÇOK OYUNCULU, MADDE 20-21) ---
-  const renderVotesControl = (): HTMLElement | null => {
+  // --- OYLAMALAR & MOLA PENCERESİ (AÇILIR MENÜDEN AÇILIR, YALNIZCA ÇOK OYUNCULU, MADDE 20-21) ---
+  const getActiveVotesBadgeCount = (): number => {
     const rs = getRoomState();
     if (!roomNode || !rs || rs.phase === 'lobby' || rs.phase === 'finished') {
-      return null;
+      return 0;
     }
-
     const activeBotVotes = Object.values(rs.botContinueVotes).filter(
       (v): v is NonNullable<typeof v> => v !== undefined,
     );
     const pendingTakeovers = rs.takeoverRequests.filter(
       (r) => r.status === 'voting',
     );
-    const badgeCount =
+    return (
       activeBotVotes.length +
       pendingTakeovers.length +
-      (rs.mola.active || rs.mola.requestPlayerIds.length > 0 ? 1 : 0);
+      (rs.mola.active || rs.mola.requestPlayerIds.length > 0 ? 1 : 0)
+    );
+  };
 
-    const wrap = document.createElement('div');
-    wrap.className = 'corner-votes-wrap';
-    wrap.addEventListener('click', (e) => e.stopPropagation());
-
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'corner-votes-btn';
-    btn.setAttribute('aria-label', 'Oylamalar ve Mola');
-    btn.title = 'Oylamalar ve Mola';
-    btn.innerHTML = `⚖${badgeCount > 0 ? `<span class="corner-votes-badge">${badgeCount}</span>` : ''}`;
-    btn.addEventListener('click', () => {
-      votesOpen = !votesOpen;
-      menuOpen = false;
-      renderTableAndOverlaysOnly();
-    });
-    wrap.appendChild(btn);
-
-    if (votesOpen) {
-      const pop = document.createElement('div');
-      pop.className = 'votes-popover';
-
-      // 1) Mola bölümü
-      const molaSec = document.createElement('div');
-      molaSec.className = 'votes-popover__section';
-      molaSec.innerHTML = `<div class="votes-popover__title">Mola (1 Dakika)</div>`;
-      const molaRow = document.createElement('div');
-      molaRow.className = 'votes-popover__row';
-      const connectedHumans = rs.seats.filter(
-        (s) => s.controller === 'human' && s.connected,
-      ).length;
-      const molaThreshold = connectedHumans <= 1 ? 1 : 2;
-
-      if (rs.mola.active) {
-        const remSec = Math.max(
-          0,
-          Math.ceil(((rs.mola.endsAtMs ?? Date.now()) - Date.now()) / 1000),
-        );
-        const alreadyReady = rs.mola.readyPlayerIds.includes(profile.playerId);
-        molaRow.innerHTML = `<span>Mola sürüyor (${remSec} sn) · Hazır: ${rs.mola.readyPlayerIds.length}/${connectedHumans}</span>`;
-        const readyBtn = document.createElement('button');
-        readyBtn.type = 'button';
-        readyBtn.className = 'btn btn--sm btn--primary';
-        readyBtn.textContent = alreadyReady ? 'Hazırsın' : 'Hazır';
-        readyBtn.disabled = alreadyReady;
-        readyBtn.addEventListener('click', () => {
-          void roomNode?.submitCommand({ type: 'ready_from_mola' });
-        });
-        molaRow.appendChild(readyBtn);
-      } else {
-        const requested = rs.mola.requestPlayerIds.includes(profile.playerId);
-        molaRow.innerHTML = `<span>İstek: ${rs.mola.requestPlayerIds.length}/${molaThreshold}</span>`;
-        const reqBtn = document.createElement('button');
-        reqBtn.type = 'button';
-        reqBtn.className = 'btn btn--sm';
-        reqBtn.textContent = requested ? 'İstendi' : 'Mola İste';
-        reqBtn.disabled = requested;
-        reqBtn.addEventListener('click', () => {
-          void roomNode?.submitCommand({ type: 'request_mola' });
-        });
-        molaRow.appendChild(reqBtn);
-      }
-      molaSec.appendChild(molaRow);
-      pop.appendChild(molaSec);
-
-      // 2) Kopan oyuncular / Botla devam
-      const disconnectedSeats = rs.seats.filter(
-        (s) => s.controller === 'human' && !s.connected,
-      );
-      if (disconnectedSeats.length > 0) {
-        const discSec = document.createElement('div');
-        discSec.className = 'votes-popover__section';
-        discSec.innerHTML = `<div class="votes-popover__title">Botla Devam Oylaması</div>`;
-        for (const s of disconnectedSeats) {
-          const vote = rs.botContinueVotes[s.seat];
-          const row = document.createElement('div');
-          row.className = 'votes-popover__row';
-          if (!vote) {
-            const elapsed = Math.floor(
-              (Date.now() - (s.disconnectedAtMs ?? Date.now())) / 1000,
-            );
-            const left = Math.max(0, 60 - elapsed);
-            row.innerHTML = `<span>${s.activeDisplayName} koptu</span><small>Oylama ${left} sn sonra</small>`;
-          } else {
-            row.innerHTML = `<span>${s.activeDisplayName} (Evet: ${vote.yesPlayerIds.length}, Hayır: ${vote.noPlayerIds.length})</span>`;
-            const btns = document.createElement('div');
-            btns.className = 'votes-popover__btns';
-            const yesBtn = document.createElement('button');
-            yesBtn.type = 'button';
-            yesBtn.className = 'btn btn--sm btn--primary';
-            yesBtn.textContent = 'Botla devam';
-            yesBtn.addEventListener('click', () => {
-              void roomNode?.submitCommand({
-                type: 'vote_bot_continue',
-                seat: s.seat,
-                vote: 'yes',
-              });
-            });
-            const noBtn = document.createElement('button');
-            noBtn.type = 'button';
-            noBtn.className = 'btn btn--sm';
-            noBtn.textContent = 'Bekle';
-            noBtn.addEventListener('click', () => {
-              void roomNode?.submitCommand({
-                type: 'vote_bot_continue',
-                seat: s.seat,
-                vote: 'no',
-              });
-            });
-            btns.appendChild(yesBtn);
-            btns.appendChild(noBtn);
-            row.appendChild(btns);
-          }
-          discSec.appendChild(row);
-        }
-        pop.appendChild(discSec);
-      }
-
-      // 3) Koltuk devralma istekleri
-      if (pendingTakeovers.length > 0) {
-        const tkSec = document.createElement('div');
-        tkSec.className = 'votes-popover__section';
-        tkSec.innerHTML = `<div class="votes-popover__title">Koltuk Devralma İstekleri</div>`;
-        for (const req of pendingTakeovers) {
-          const row = document.createElement('div');
-          row.className = 'votes-popover__row';
-          row.innerHTML = `<span>${req.candidateDisplayName} → ${req.seat + 1}. Koltuk (${req.approvedPlayerIds.length}/${connectedHumans})</span>`;
-          const btns = document.createElement('div');
-          btns.className = 'votes-popover__btns';
-          const okBtn = document.createElement('button');
-          okBtn.type = 'button';
-          okBtn.className = 'btn btn--sm btn--primary';
-          okBtn.textContent = 'Onayla';
-          okBtn.addEventListener('click', () => {
-            void roomNode?.submitCommand({
-              type: 'vote_takeover',
-              requestId: req.requestId,
-              approve: true,
-            });
-          });
-          const rejBtn = document.createElement('button');
-          rejBtn.type = 'button';
-          rejBtn.className = 'btn btn--sm';
-          rejBtn.textContent = 'Reddet';
-          rejBtn.addEventListener('click', () => {
-            void roomNode?.submitCommand({
-              type: 'vote_takeover',
-              requestId: req.requestId,
-              approve: false,
-            });
-          });
-          btns.appendChild(okBtn);
-          btns.appendChild(rejBtn);
-          row.appendChild(btns);
-          tkSec.appendChild(row);
-        }
-        pop.appendChild(tkSec);
-      }
-
-      wrap.appendChild(pop);
+  const renderVotesPopover = (): HTMLElement | null => {
+    const rs = getRoomState();
+    if (
+      !votesOpen ||
+      !roomNode ||
+      !rs ||
+      rs.phase === 'lobby' ||
+      rs.phase === 'finished'
+    ) {
+      return null;
     }
 
-    return wrap;
+    const pendingTakeovers = rs.takeoverRequests.filter(
+      (r) => r.status === 'voting',
+    );
+
+    const pop = document.createElement('div');
+    pop.className = 'votes-popover';
+    pop.addEventListener('click', (e) => e.stopPropagation());
+
+    // 1) Mola bölümü
+    const molaSec = document.createElement('div');
+    molaSec.className = 'votes-popover__section';
+    molaSec.innerHTML = `<div class="votes-popover__title">Mola (1 Dakika)</div>`;
+    const molaRow = document.createElement('div');
+    molaRow.className = 'votes-popover__row';
+    const connectedHumans = rs.seats.filter(
+      (s) => s.controller === 'human' && s.connected,
+    ).length;
+    const molaThreshold = connectedHumans <= 1 ? 1 : 2;
+
+    if (rs.mola.active) {
+      const remSec = Math.max(
+        0,
+        Math.ceil(((rs.mola.endsAtMs ?? Date.now()) - Date.now()) / 1000),
+      );
+      const alreadyReady = rs.mola.readyPlayerIds.includes(profile.playerId);
+      molaRow.innerHTML = `<span>Mola sürüyor (${remSec} sn) · Hazır: ${rs.mola.readyPlayerIds.length}/${connectedHumans}</span>`;
+      const readyBtn = document.createElement('button');
+      readyBtn.type = 'button';
+      readyBtn.className = 'btn btn--sm btn--primary';
+      readyBtn.textContent = alreadyReady ? 'Hazırsın' : 'Hazır';
+      readyBtn.disabled = alreadyReady;
+      readyBtn.addEventListener('click', () => {
+        void roomNode?.submitCommand({ type: 'ready_from_mola' });
+      });
+      molaRow.appendChild(readyBtn);
+    } else {
+      const requested = rs.mola.requestPlayerIds.includes(profile.playerId);
+      molaRow.innerHTML = `<span>İstek: ${rs.mola.requestPlayerIds.length}/${molaThreshold}</span>`;
+      const reqBtn = document.createElement('button');
+      reqBtn.type = 'button';
+      reqBtn.className = 'btn btn--sm';
+      reqBtn.textContent = requested ? 'İstendi' : 'Mola İste';
+      reqBtn.disabled = requested;
+      reqBtn.addEventListener('click', () => {
+        void roomNode?.submitCommand({ type: 'request_mola' });
+      });
+      molaRow.appendChild(reqBtn);
+    }
+    molaSec.appendChild(molaRow);
+    pop.appendChild(molaSec);
+
+    // 2) Kopan oyuncular / Botla devam
+    const disconnectedSeats = rs.seats.filter(
+      (s) => s.controller === 'human' && !s.connected,
+    );
+    if (disconnectedSeats.length > 0) {
+      const discSec = document.createElement('div');
+      discSec.className = 'votes-popover__section';
+      discSec.innerHTML = `<div class="votes-popover__title">Botla Devam Oylaması</div>`;
+      for (const s of disconnectedSeats) {
+        const vote = rs.botContinueVotes[s.seat];
+        const row = document.createElement('div');
+        row.className = 'votes-popover__row';
+        if (!vote) {
+          const elapsed = Math.floor(
+            (Date.now() - (s.disconnectedAtMs ?? Date.now())) / 1000,
+          );
+          const left = Math.max(0, 60 - elapsed);
+          row.innerHTML = `<span>${s.activeDisplayName} koptu</span><small>Oylama ${left} sn sonra</small>`;
+        } else {
+          row.innerHTML = `<span>${s.activeDisplayName} (Evet: ${vote.yesPlayerIds.length}, Hayır: ${vote.noPlayerIds.length})</span>`;
+          const btns = document.createElement('div');
+          btns.className = 'votes-popover__btns';
+          const yesBtn = document.createElement('button');
+          yesBtn.type = 'button';
+          yesBtn.className = 'btn btn--sm btn--primary';
+          yesBtn.textContent = 'Botla devam';
+          yesBtn.addEventListener('click', () => {
+            void roomNode?.submitCommand({
+              type: 'vote_bot_continue',
+              seat: s.seat,
+              vote: 'yes',
+            });
+          });
+          const noBtn = document.createElement('button');
+          noBtn.type = 'button';
+          noBtn.className = 'btn btn--sm';
+          noBtn.textContent = 'Bekle';
+          noBtn.addEventListener('click', () => {
+            void roomNode?.submitCommand({
+              type: 'vote_bot_continue',
+              seat: s.seat,
+              vote: 'no',
+            });
+          });
+          btns.appendChild(yesBtn);
+          btns.appendChild(noBtn);
+          row.appendChild(btns);
+        }
+        discSec.appendChild(row);
+      }
+      pop.appendChild(discSec);
+    }
+
+    // 3) Koltuk devralma istekleri
+    if (pendingTakeovers.length > 0) {
+      const tkSec = document.createElement('div');
+      tkSec.className = 'votes-popover__section';
+      tkSec.innerHTML = `<div class="votes-popover__title">Koltuk Devralma İstekleri</div>`;
+      for (const req of pendingTakeovers) {
+        const row = document.createElement('div');
+        row.className = 'votes-popover__row';
+        row.innerHTML = `<span>${req.candidateDisplayName} → ${req.seat + 1}. Koltuk (${req.approvedPlayerIds.length}/${connectedHumans})</span>`;
+        const btns = document.createElement('div');
+        btns.className = 'votes-popover__btns';
+        const okBtn = document.createElement('button');
+        okBtn.type = 'button';
+        okBtn.className = 'btn btn--sm btn--primary';
+        okBtn.textContent = 'Onayla';
+        okBtn.addEventListener('click', () => {
+          void roomNode?.submitCommand({
+            type: 'vote_takeover',
+            requestId: req.requestId,
+            approve: true,
+          });
+        });
+        const rejBtn = document.createElement('button');
+        rejBtn.type = 'button';
+        rejBtn.className = 'btn btn--sm';
+        rejBtn.textContent = 'Reddet';
+        rejBtn.addEventListener('click', () => {
+          void roomNode?.submitCommand({
+            type: 'vote_takeover',
+            requestId: req.requestId,
+            approve: false,
+          });
+        });
+        btns.appendChild(okBtn);
+        btns.appendChild(rejBtn);
+        row.appendChild(btns);
+        tkSec.appendChild(row);
+      }
+      pop.appendChild(tkSec);
+    }
+
+    return pop;
   };
 
   // --- KOMPAKT DURAKLATMA / MOLA ŞERİDİ ---
@@ -2449,6 +2496,14 @@ self.onmessage = (e) => {
     felt.appendChild(renderCornerDiscard(pSeats.bottom, 'bottom-right'));
 
     // Sessiz sağ üst menü
+    const votesBadgeCount = getActiveVotesBadgeCount();
+    const activeMpRoom = getRoomState();
+    const canVoteInRoom =
+      roomNode !== null &&
+      activeMpRoom !== null &&
+      activeMpRoom.phase !== 'lobby' &&
+      activeMpRoom.phase !== 'finished';
+
     const menuWrap = document.createElement('div');
     menuWrap.className = 'corner-menu-wrap';
 
@@ -2456,12 +2511,12 @@ self.onmessage = (e) => {
     menuBtn.type = 'button';
     menuBtn.className = 'corner-menu-btn';
     menuBtn.setAttribute('aria-label', 'Menü');
-    menuBtn.textContent = '☰';
+    menuBtn.innerHTML = `☰${votesBadgeCount > 0 ? `<span class="corner-votes-badge">${votesBadgeCount}</span>` : ''}`;
     menuBtn.addEventListener('click', (e) => {
       e.stopPropagation();
       menuOpen = !menuOpen;
       votesOpen = false;
-      render();
+      renderTableAndOverlaysOnly();
     });
 
     const dropdown = document.createElement('div');
@@ -2489,10 +2544,16 @@ self.onmessage = (e) => {
         openStatsModal();
       });
     }
-    addItem('Açılan perler', 'Panel', () => {
-      meldPanelSeat = pSeats.bottom;
-      render();
-    });
+    if (canVoteInRoom) {
+      addItem(
+        'Oylamalar',
+        votesBadgeCount > 0 ? `${votesBadgeCount} aktif` : 'Mola / Oy',
+        () => {
+          votesOpen = true;
+          renderTableAndOverlaysOnly();
+        },
+      );
+    }
     addItem('Ayarlar', 'Kilitli', () => {
       settingsAdvancedOpen = false;
       activeModal = 'settings';
@@ -2513,13 +2574,30 @@ self.onmessage = (e) => {
 
     menuWrap.appendChild(menuBtn);
     menuWrap.appendChild(dropdown);
+    const votesPopover = renderVotesPopover();
+    if (votesPopover) {
+      menuWrap.appendChild(votesPopover);
+    }
     felt.appendChild(menuWrap);
 
-    // Çok oyunculu küçük Oylamalar düğmesi (sağ üst menü altında)
-    const votesControl = renderVotesControl();
-    if (votesControl) {
-      felt.appendChild(votesControl);
-    }
+    // Sağ üst menü altında Açılan Perler kısa yol düğmesi (5 adet 3'lü per simgesi)
+    const meldsWrap = document.createElement('div');
+    meldsWrap.className = 'corner-melds-wrap';
+    const meldsBtn = document.createElement('button');
+    meldsBtn.type = 'button';
+    meldsBtn.className = 'corner-melds-btn';
+    meldsBtn.setAttribute('aria-label', 'Açılan Perler');
+    meldsBtn.title = 'Açılan Perler';
+    meldsBtn.innerHTML = PERLER_ICON_SVG;
+    meldsBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      menuOpen = false;
+      votesOpen = false;
+      meldPanelSeat = pSeats.bottom;
+      renderTableAndOverlaysOnly();
+    });
+    meldsWrap.appendChild(meldsBtn);
+    felt.appendChild(meldsWrap);
 
     // 101'de 4 yönlü açılan per alanları (perspektife göre)
     felt.appendChild(renderTableMeldZone(pSeats.top, 'top', 748, 142));
@@ -2640,12 +2718,6 @@ self.onmessage = (e) => {
 
       rightControls.appendChild(openBtn);
       felt.appendChild(rightControls);
-    }
-
-    // Per paneli açıkken masa yüzeyini kaplar, ıstaka görünür ve kullanılabilir kalır
-    const panel = renderMeldPanel();
-    if (panel) {
-      felt.appendChild(panel);
     }
 
     return felt;
@@ -4156,6 +4228,12 @@ self.onmessage = (e) => {
     ensureOverlayNotice();
 
     if (screen === 'game') {
+      // Per paneli overlay katmanında çizilir: video oynatıcının üstünde, ıstaka görünür/kullanılabilir kalır
+      const panel = renderMeldPanel();
+      if (panel) {
+        overlayLayer.appendChild(panel);
+      }
+
       const endOverlay = renderHandOrMatchOverModal();
       if (endOverlay) {
         overlayLayer.appendChild(endOverlay);

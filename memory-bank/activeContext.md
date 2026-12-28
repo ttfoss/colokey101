@@ -30,7 +30,8 @@
 
 ## Oyun İçi Yüzen YouTube Penceresi & Seviye 2 Canlı Senkron İzleme
 - **Kalıcı Medya Katmanı (`src/ui/youtubePopup.ts`, `src/ui/gameApp.ts`, `src/ui/styles.css`):**
-  - `stage-media-layer`, `tableLayer` ve `rackLayer`'dan ayrı kalıcı bir kardeş katman olarak bağlanır; bot/uzak hamlelerde YouTube oynatıcısı asla yenilenmez.
+  - `stage-media-layer`, `tableLayer` ve `rackLayer`'dan ayrı kalıcı bir kardeş katman olarak bağlanır (`z-index: 420`); bot/uzak hamlelerde YouTube oynatıcısı asla yenilenmez. Açılan Perler paneli (`.meld-panel`) `stage-overlay-layer` (`z-index: 500`) içinde çizilerek video oynatıcının üstünde görünür (sürükleme katmanı `z-index: 900` en üstte, ıstaka görünür ve kullanılabilir kalır).
+  - Sağ üst `☰` menü düğmesinin altındaki Oylama kısayolu kaldırılıp yerine 5 adet 3'lü taş sembollü (`.corner-melds-btn`) **Açılan Perler** düğmesi eklendi; **Oylamalar** açılır menüde eski Perler satırına taşındı (aktif oy/mola varsa menü düğmesinde rozet görünür).
   - Pencere üst çubuğunda kompakt **Kalan Taş Sayısı** (tıklanınca desteden taş çeker), renk körü uyumlu mini **Gösterge**, alt alta **`Açma` / `Çift` barajları**, açılır-kapanır **`🔗` link çubuğu** (video yüklenince otomatik kapanır), küçültme (aynı genişlikte `38px` çubuk) ve 8 kenar/köşe görünmez yeniden boyutlandırma tutamaçları yer alır.
 - **YouTube IFrame API + Hızlı Kapanan Özel Kontrol Çubuğu (`controls=0`):**
   - Resmi YouTube IFrame Player API (`controls: 0`) tembel yüklenir; oynatıcı altındaki 30px `.yt-controls` çubuğu (`⏯`, zaman çubuğu, `dd:ss / dd:ss`, sessiz ve bağımsız ses kaydırıcısı) imleç ayrılınca `0.18s` içinde hızlıca gizlenir.
