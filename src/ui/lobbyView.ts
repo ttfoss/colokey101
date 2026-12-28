@@ -1,4 +1,3 @@
-import { BOT_CHARACTERS } from '../config/bots';
 import { RuleConfig } from '../config/ruleConfig';
 import { SeatIndex, TEAM_SEAT_PAIRS } from '../match/types';
 import {
@@ -364,7 +363,6 @@ export function renderLobbyView(params: RenderLobbyParams): HTMLDivElement {
     const seatsList = document.createElement('div');
     seatsList.className = 'lobby-seats';
 
-    let emptyBotPreviewIdx = 0;
     for (const s of roomState.seats) {
       const row = document.createElement('div');
       row.className = 'lobby-seat-row';
@@ -380,11 +378,9 @@ export function renderLobbyView(params: RenderLobbyParams): HTMLDivElement {
           </span>
         `;
       } else {
-        const previewBot = BOT_CHARACTERS[emptyBotPreviewIdx % BOT_CHARACTERS.length]!;
-        emptyBotPreviewIdx++;
         row.innerHTML = `
           <span>${s.seat + 1}. Koltuk${team ? ` · ${team}` : ''}</span>
-          <small>Boş (${previewBot.displayName} <span class="bot-tag">BOT</span>)</small>
+          <small>Boş (<span class="bot-tag">BOT</span>)</small>
         `;
         if (mySeat !== null) {
           const sitBtn = document.createElement('button');
@@ -546,19 +542,19 @@ export function renderLobbyView(params: RenderLobbyParams): HTMLDivElement {
     },
     {
       label: 'Sağ',
-      name: BOT_CHARACTERS[0].displayName,
+      name: '',
       isBot: true,
       team: isPaired ? 'Takım B' : '',
     },
     {
       label: 'Karşı',
-      name: BOT_CHARACTERS[1].displayName,
+      name: '',
       isBot: true,
       team: isPaired ? 'Takım A (Eşin)' : '',
     },
     {
       label: 'Sol',
-      name: BOT_CHARACTERS[2].displayName,
+      name: '',
       isBot: true,
       team: isPaired ? 'Takım B' : '',
     },
@@ -568,7 +564,7 @@ export function renderLobbyView(params: RenderLobbyParams): HTMLDivElement {
     row.className = 'lobby-seat-row';
     row.innerHTML = `
       <span>${s.label}</span>
-      <strong>${s.name}${s.isBot ? ' <span class="bot-tag">BOT</span>' : ''}</strong>
+      <strong>${s.isBot ? '<span class="bot-tag">BOT</span>' : s.name}</strong>
       ${s.team ? `<small>${s.team}</small>` : ''}
     `;
     seatsList.appendChild(row);
@@ -582,7 +578,7 @@ export function renderLobbyView(params: RenderLobbyParams): HTMLDivElement {
   cb.checked = isPaired;
   cb.addEventListener('change', () => onTogglePaired(cb.checked));
   const sp = document.createElement('span');
-  sp.textContent = `Eşli 101 (Sen + ${BOT_CHARACTERS[1].displayName} vs ${BOT_CHARACTERS[0].displayName} + ${BOT_CHARACTERS[2].displayName})`;
+  sp.textContent = 'Eşli 101 (Sen + Karşı vs Sağ + Sol)';
   pairToggle.appendChild(cb);
   pairToggle.appendChild(sp);
   seatsBox.appendChild(pairToggle);

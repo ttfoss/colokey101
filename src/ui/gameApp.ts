@@ -1,5 +1,9 @@
 import { chooseOkey101BotAction, extractOkey101BotView } from '../ai';
-import { BOT_CHARACTERS, RuleConfig } from '../config';
+import {
+  BotCharacter,
+  RuleConfig,
+  shuffleBotCharacters,
+} from '../config';
 import { OkeySpec, Tile } from '../core/types';
 import { buildMatchRecord } from '../match/scoring';
 import {
@@ -86,6 +90,67 @@ const DICE_SVG = `
     <circle cx="15.5" cy="15.5" r="1.4" fill="currentColor" stroke="none" />
   </svg>
 `;
+
+const EYE_SVG = `
+  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7-11-7-11-7z" />
+    <circle cx="12" cy="12" r="3" />
+  </svg>
+`;
+
+const EYE_OFF_SVG = `
+  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M17.94 17.94A10.94 10.94 0 0 1 12 19c-7 0-11-7-11-7a21.77 21.77 0 0 1 5.06-5.94" />
+    <path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a21.8 21.8 0 0 1-2.16 3.19" />
+    <line x1="1" y1="1" x2="23" y2="23" />
+  </svg>
+`;
+
+function createPasswordField(opts: {
+  readonly id: string;
+  readonly name: string;
+  readonly placeholder: string;
+  readonly autocomplete: string;
+  readonly inputClassName?: string;
+}): {
+  readonly wrapper: HTMLDivElement;
+  readonly input: HTMLInputElement;
+  readonly toggleBtn: HTMLButtonElement;
+} {
+  const wrapper = document.createElement('div');
+  wrapper.className = 'password-field';
+
+  const input = document.createElement('input');
+  input.type = 'password';
+  input.id = opts.id;
+  input.name = opts.name;
+  input.className = opts.inputClassName ?? 'settings-text-input';
+  input.placeholder = opts.placeholder;
+  input.maxLength = 64;
+  input.autocomplete = opts.autocomplete as AutoFill;
+
+  const toggleBtn = document.createElement('button');
+  toggleBtn.type = 'button';
+  toggleBtn.className = 'password-field__toggle';
+  toggleBtn.tabIndex = -1;
+  toggleBtn.setAttribute('aria-label', 'Şifreyi göster');
+  toggleBtn.title = 'Şifreyi göster';
+  toggleBtn.innerHTML = EYE_SVG;
+  toggleBtn.addEventListener('click', () => {
+    const showing = input.type === 'text';
+    input.type = showing ? 'password' : 'text';
+    toggleBtn.innerHTML = showing ? EYE_SVG : EYE_OFF_SVG;
+    toggleBtn.setAttribute(
+      'aria-label',
+      showing ? 'Şifreyi göster' : 'Şifreyi gizle',
+    );
+    toggleBtn.title = showing ? 'Şifreyi göster' : 'Şifreyi gizle';
+  });
+
+  wrapper.appendChild(input);
+  wrapper.appendChild(toggleBtn);
+  return { wrapper, input, toggleBtn };
+}
 
 type ActiveModal =
   | null
@@ -227,6 +292,8 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
   // Tek cihaz vs çok oyunculu durum
   let screen: 'lobby' | 'game' = 'lobby';
   let soloMatch: Okey101MatchState | null = null;
+  let soloBotSeats: [BotCharacter, BotCharacter, BotCharacter] =
+    shuffleBotCharacters();
   let savedSoloMatchIds = new Set<string>();
 
   let roomNode: RoomNode | null = null;
@@ -250,8 +317,6 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
   let activeModal: ActiveModal =
     !profile.nameChosen && !quickStartParam ? 'first-name' : null;
   let authTab: 'login' | 'register' = 'login';
-  let authError: string | null = null;
-  let authBusy = false;
   let settingsAdvancedOpen = false;
   let openModalMode: 'melds' | 'pairs' = 'melds';
   let uncheckedOpenIds = new Set<string>();
@@ -327,7 +392,7 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
       return rs.seats[seat].activeDisplayName;
     }
     if (seat === 0) return profile.displayName || 'Sen';
-    return BOT_CHARACTERS[seat - 1]?.displayName ?? `Bot ${seat}`;
+    return soloBotSeats[seat - 1]?.displayName ?? `Bot ${seat}`;
   };
 
   const showNotice = (msg: string): void => {
@@ -635,24 +700,24 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
       },
       {
         seat: 1,
-        creditedPlayerId: BOT_CHARACTERS[0].playerId,
-        creditedDisplayName: BOT_CHARACTERS[0].displayName,
+        creditedPlayerId: soloBotSeats[0].playerId,
+        creditedDisplayName: soloBotSeats[0].displayName,
         isBot: true,
         startedAsBot: true,
         excludeFromStats: false,
       },
       {
         seat: 2,
-        creditedPlayerId: BOT_CHARACTERS[1].playerId,
-        creditedDisplayName: BOT_CHARACTERS[1].displayName,
+        creditedPlayerId: soloBotSeats[1].playerId,
+        creditedDisplayName: soloBotSeats[1].displayName,
         isBot: true,
         startedAsBot: true,
         excludeFromStats: false,
       },
       {
         seat: 3,
-        creditedPlayerId: BOT_CHARACTERS[2].playerId,
-        creditedDisplayName: BOT_CHARACTERS[2].displayName,
+        creditedPlayerId: soloBotSeats[2].playerId,
+        creditedDisplayName: soloBotSeats[2].displayName,
         isBot: true,
         startedAsBot: true,
         excludeFromStats: false,
@@ -733,14 +798,16 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
     menuOpen = false;
     votesOpen = false;
 
+    soloBotSeats = shuffleBotCharacters();
+
     soloMatch = createOkey101Match({
       config,
       dealerSeat: randomDealer,
       seatPlayerIds: [
         profile.playerId,
-        BOT_CHARACTERS[0].playerId,
-        BOT_CHARACTERS[1].playerId,
-        BOT_CHARACTERS[2].playerId,
+        soloBotSeats[0].playerId,
+        soloBotSeats[1].playerId,
+        soloBotSeats[2].playerId,
       ],
     });
 
@@ -2932,7 +2999,6 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
     if (profile.nameChosen) {
       backdrop.addEventListener('click', (e) => {
         if (e.target === backdrop) {
-          authError = null;
           activeModal = null;
           render();
         }
@@ -2991,10 +3057,9 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
     loginTabBtn.type = 'button';
     loginTabBtn.className = `btn btn--sm${authTab === 'login' ? ' btn--primary' : ''}`;
     loginTabBtn.textContent = 'Giriş Yap';
-    loginTabBtn.disabled = authBusy;
     loginTabBtn.addEventListener('click', () => {
+      if (authTab === 'login') return;
       authTab = 'login';
-      authError = null;
       render();
     });
 
@@ -3002,10 +3067,9 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
     regTabBtn.type = 'button';
     regTabBtn.className = `btn btn--sm${authTab === 'register' ? ' btn--primary' : ''}`;
     regTabBtn.textContent = 'Kayıt Ol';
-    regTabBtn.disabled = authBusy;
     regTabBtn.addEventListener('click', () => {
+      if (authTab === 'register') return;
       authTab = 'register';
-      authError = null;
       render();
     });
 
@@ -3013,79 +3077,121 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
     tabs.appendChild(regTabBtn);
     card.appendChild(tabs);
 
+    // Proton Pass ve tarayıcı şifre yöneticilerinin güvenilir çalışması için
+    // form gönderiminde DOM yeniden çizilmez; durum/hata yerinde güncellenir.
     const form = document.createElement('form');
     form.className = 'auth-form';
+    form.method = 'post';
+    form.action = '#';
 
     const userInput = document.createElement('input');
     userInput.type = 'text';
+    userInput.id = 'colokey-username';
+    userInput.name = 'username';
     userInput.className = 'settings-text-input modal-confirm__input';
     userInput.placeholder = 'Kullanıcı adı (ör. Veli)';
     userInput.maxLength = 18;
     userInput.autocomplete = 'username';
-    userInput.disabled = authBusy;
+    userInput.required = true;
     form.appendChild(userInput);
 
-    const passInput = document.createElement('input');
-    passInput.type = 'password';
-    passInput.className = 'settings-text-input modal-confirm__input';
-    passInput.placeholder = 'Şifre (en az 4 karakter)';
-    passInput.maxLength = 64;
-    passInput.autocomplete =
-      authTab === 'login' ? 'current-password' : 'new-password';
-    passInput.disabled = authBusy;
-    form.appendChild(passInput);
+    const passField = createPasswordField({
+      id: 'colokey-password',
+      name: 'password',
+      placeholder: 'Şifre (en az 4 karakter)',
+      autocomplete: authTab === 'login' ? 'current-password' : 'new-password',
+      inputClassName: 'settings-text-input modal-confirm__input',
+    });
+    passField.input.required = true;
+    form.appendChild(passField.wrapper);
 
+    let confirmPassField: ReturnType<typeof createPasswordField> | null = null;
     let regSecretInput: HTMLInputElement | null = null;
+
     if (authTab === 'register') {
+      confirmPassField = createPasswordField({
+        id: 'colokey-confirm-password',
+        name: 'confirm-password',
+        placeholder: 'Şifre (tekrar)',
+        autocomplete: 'new-password',
+        inputClassName: 'settings-text-input modal-confirm__input',
+      });
+      confirmPassField.input.required = true;
+      form.appendChild(confirmPassField.wrapper);
+
       regSecretInput = document.createElement('input');
-      regSecretInput.type = 'password';
+      regSecretInput.type = 'text';
+      regSecretInput.id = 'colokey-invite-code';
+      regSecretInput.name = 'invite-code';
       regSecretInput.className = 'settings-text-input modal-confirm__input';
       regSecretInput.placeholder = 'Kayıt parolası';
       regSecretInput.maxLength = 64;
       regSecretInput.autocomplete = 'off';
-      regSecretInput.disabled = authBusy;
+      regSecretInput.spellcheck = false;
+      regSecretInput.setAttribute('data-1p-ignore', 'true');
+      regSecretInput.setAttribute('data-lpignore', 'true');
+      regSecretInput.setAttribute('data-bwignore', 'true');
+      regSecretInput.setAttribute('data-protonpass-ignore', 'true');
       form.appendChild(regSecretInput);
     }
 
-    if (authError) {
-      const errEl = document.createElement('div');
-      errEl.className = 'auth-error';
-      errEl.textContent = `▲ ${authError}`;
-      form.appendChild(errEl);
-    }
+    const errEl = document.createElement('div');
+    errEl.className = 'auth-error';
+    errEl.style.display = 'none';
+    form.appendChild(errEl);
 
     const submitBtn = document.createElement('button');
     submitBtn.type = 'submit';
     submitBtn.className = 'btn btn--primary modal-confirm-btn';
-    submitBtn.disabled = authBusy;
-    submitBtn.textContent = authBusy
-      ? 'Bekleniyor…'
-      : authTab === 'login'
-        ? 'Giriş Yap'
-        : 'Kayıt Ol';
+    submitBtn.textContent = authTab === 'login' ? 'Giriş Yap' : 'Kayıt Ol';
     form.appendChild(submitBtn);
+
+    let busy = false;
+    const setFormError = (msg: string | null) => {
+      if (msg) {
+        errEl.textContent = `▲ ${msg}`;
+        errEl.style.display = 'block';
+      } else {
+        errEl.textContent = '';
+        errEl.style.display = 'none';
+      }
+    };
+    const setFormBusy = (isBusy: boolean) => {
+      busy = isBusy;
+      submitBtn.disabled = isBusy;
+      submitBtn.textContent = isBusy
+        ? 'Bekleniyor…'
+        : authTab === 'login'
+          ? 'Giriş Yap'
+          : 'Kayıt Ol';
+      loginTabBtn.disabled = isBusy;
+      regTabBtn.disabled = isBusy;
+      localBtn.disabled = isBusy;
+    };
 
     form.addEventListener('submit', (e) => {
       e.preventDefault();
-      if (authBusy) return;
+      if (busy) return;
       const username = userInput.value.trim();
-      const password = passInput.value;
+      const password = passField.input.value;
+      const confirmPassword = confirmPassField?.input.value ?? '';
       const registerSecret = regSecretInput?.value.trim() ?? '';
 
       if (username.length < 2) {
-        authError = 'Kullanıcı adı en az 2 karakter olmalıdır.';
-        render();
+        setFormError('Kullanıcı adı en az 2 karakter olmalıdır.');
         return;
       }
       if (password.length < 4) {
-        authError = 'Şifre en az 4 karakter olmalıdır.';
-        render();
+        setFormError('Şifre en az 4 karakter olmalıdır.');
+        return;
+      }
+      if (authTab === 'register' && password !== confirmPassword) {
+        setFormError('Şifreler eşleşmiyor.');
         return;
       }
 
-      authBusy = true;
-      authError = null;
-      render();
+      setFormError(null);
+      setFormBusy(true);
 
       const req =
         authTab === 'login'
@@ -3093,14 +3199,12 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
           : cloudClient.register({ username, password, registerSecret });
 
       void req.then((res) => {
-        authBusy = false;
+        setFormBusy(false);
         if (!res.ok) {
-          authError = res.error;
-          render();
+          setFormError(res.error);
           return;
         }
         applyCloudSession(res.session);
-        authError = null;
         activeModal = null;
         showNotice(`Hoş geldin, ${res.session.displayName}!`);
         runCloudSync();
@@ -3116,7 +3220,6 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
     const localBtn = document.createElement('button');
     localBtn.type = 'button';
     localBtn.className = 'btn btn--sm auth-local-btn';
-    localBtn.disabled = authBusy;
     localBtn.textContent = profile.nameChosen
       ? 'Vazgeç (Yerel devam et)'
       : 'Hesapsız devam et (Yerel)';
@@ -3127,7 +3230,6 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
         prefs = { ...prefs, playerName: profile.displayName };
         saveUiPreferences(prefs);
       }
-      authError = null;
       activeModal = null;
       render();
       if (initialRoomParam && !roomNode) {
@@ -3191,17 +3293,19 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
       const pwRow = document.createElement('div');
       pwRow.className = 'profile-password-row';
 
-      const curPwInput = document.createElement('input');
-      curPwInput.type = 'password';
-      curPwInput.className = 'settings-text-input';
-      curPwInput.placeholder = 'Mevcut şifre';
-      curPwInput.maxLength = 64;
+      const curPwField = createPasswordField({
+        id: 'colokey-current-password',
+        name: 'current-password',
+        placeholder: 'Mevcut şifre',
+        autocomplete: 'current-password',
+      });
 
-      const newPwInput = document.createElement('input');
-      newPwInput.type = 'password';
-      newPwInput.className = 'settings-text-input';
-      newPwInput.placeholder = 'Yeni şifre (en az 4 karakter)';
-      newPwInput.maxLength = 64;
+      const newPwField = createPasswordField({
+        id: 'colokey-new-password',
+        name: 'new-password',
+        placeholder: 'Yeni şifre (en az 4 karakter)',
+        autocomplete: 'new-password',
+      });
 
       const changePwBtn = document.createElement('button');
       changePwBtn.type = 'button';
@@ -3209,8 +3313,8 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
       changePwBtn.textContent = 'Şifreyi Değiştir';
       changePwBtn.addEventListener('click', () => {
         if (!cloudSession) return;
-        const currentPassword = curPwInput.value;
-        const newPassword = newPwInput.value;
+        const currentPassword = curPwField.input.value;
+        const newPassword = newPwField.input.value;
         if (currentPassword.length < 4 || newPassword.length < 4) {
           showNotice('Mevcut ve yeni şifre en az 4 karakter olmalıdır.');
           return;
@@ -3225,14 +3329,14 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
               return;
             }
             applyCloudSession(res.session);
-            curPwInput.value = '';
-            newPwInput.value = '';
+            curPwField.input.value = '';
+            newPwField.input.value = '';
             showNotice('Şifren başarıyla güncellendi.');
           });
       });
 
-      pwRow.appendChild(curPwInput);
-      pwRow.appendChild(newPwInput);
+      pwRow.appendChild(curPwField.wrapper);
+      pwRow.appendChild(newPwField.wrapper);
       pwRow.appendChild(changePwBtn);
       pwSection.appendChild(pwRow);
       card.appendChild(pwSection);
@@ -3287,7 +3391,6 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
         signInBtn.textContent = 'Hesaba Giriş Yap / Kayıt Ol';
         signInBtn.addEventListener('click', () => {
           authTab = 'login';
-          authError = null;
           activeModal = 'first-name';
           render();
         });

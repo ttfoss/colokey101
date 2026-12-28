@@ -33,3 +33,20 @@ export function getBotCharacter(index: number): BotCharacter {
 export function isBotCharacterId(playerId: string): boolean {
   return BOT_ID_SET.has(playerId);
 }
+
+export function shuffleBotCharacters(
+  rng: () => number = Math.random,
+): [BotCharacter, BotCharacter, BotCharacter] {
+  const arr: [BotCharacter, BotCharacter, BotCharacter] = [
+    BOT_CHARACTERS[0],
+    BOT_CHARACTERS[1],
+    BOT_CHARACTERS[2],
+  ];
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    const tmp = arr[i]!;
+    arr[i] = arr[j]!;
+    arr[j] = tmp;
+  }
+  return arr;
+}
