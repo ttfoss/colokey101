@@ -1,0 +1,484 @@
+import { describe, expect, it } from 'vitest';
+import { BOT_CHARACTERS, createStandardRuleConfig } from '../src/config';
+import { buildMatchRecord } from '../src/match/scoring';
+import { MatchParticipantInput, MatchRecord } from '../src/match/types';
+import { CloudSyncClient, MemoryMatchStore } from '../src/storage';
+import {
+  D1Database,
+  D1PreparedStatement,
+  D1Result,
+  WorkerEnv,
+} from '../worker/src/d1Types';
+import { handleWorkerRequest } from '../worker/src/index';
+
+interface StoredUser {
+  username_key: string;
+  display_name: string;
+  player_id: string;
+  password_salt: string;
+  password_hash: string;
+  password_version: number;
+  created_at: string;
+}
+
+interface StoredMatch {
+  match_id: string;
+  played_at: string;
+  record_hash: string;
+  payload_json: string;
+  uploaded_by: string;
+  created_at: string;
+}
+
+class MockD1Database implements D1Database {
+  readonly users = new Map<string, StoredUser>();
+  readonly matches = new Map<string, StoredMatch>();
+
+  prepare(query: string): D1PreparedStatement {
+    const q = query.replace(/\s+/g, ' ').trim();
+    const db = this;
+    let bound: unknown[] = [];
+
+    const stmt: D1PreparedStatement = {
+      bind(...values: unknown[]) {
+        bound = values;
+        return stmt;
+      },
+      async first<T = Record<string, unknown>>(): Promise<T | null> {
+        if (q.startsWith('SELECT') && q.includes('FROM users WHERE username_key = ?')) {
+          const key = String(bound[0]);
+          const row = db.users.get(key);
+          return row ? ({ ...row } as unknown as T) : null;
+        }
+        throw new Error(`Desteklenmeyen first sorgusu: ${q}`);
+      },
+      async all<T = Record<string, unknown>>(): Promise<D1Result<T>> {
+        if (q.startsWith('SELECT match_id, payload_json FROM matches')) {
+          const rows = [...db.matches.values()].sort((a, b) =>
+            a.played_at.localeCompare(b.played_at),
+          );
+          return {
+            success: true,
+            results: rows.map((r) => ({
+              match_id: r.match_id,
+              payload_json: r.payload_json,
+            })) as unknown as T[],
+          };
+        }
+        throw new Error(`Desteklenmeyen all sorgusu: ${q}`);
+      },
+      async run(): Promise<D1Result> {
+        if (q.startsWith('INSERT INTO users')) {
+          const [
+            username_key,
+            display_name,
+            player_id,
+            password_salt,
+            password_hash,
+            created_at,
+          ] = bound;
+          const key = String(username_key);
+          if (db.users.has(key)) {
+            throw new Error('UNIQUE constraint failed: users.username_key');
+          }
+          db.users.set(key, {
+            username_key: key,
+            display_name: String(display_name),
+            player_id: String(player_id),
+            password_salt: String(password_salt),
+            password_hash: String(password_hash),
+            password_version: 1,
+            created_at: String(created_at),
+          });
+          return { success: true, results: [], meta: { changes: 1 } };
+        }
+        if (q.startsWith('UPDATE users SET password_salt = ?, password_hash = ?, password_version = password_version + 1 WHERE username_key = ?')) {
+          const [salt, hash, key] = bound;
+          const row = db.users.get(String(key));
+          if (!row) return { success: true, results: [], meta: { changes: 0 } };
+          row.password_salt = String(salt);
+          row.password_hash = String(hash);
+          row.password_version += 1;
+          return { success: true, results: [], meta: { changes: 1 } };
+        }
+        if (q.startsWith('UPDATE users SET password_salt = ?, password_hash = ?, password_version = ? WHERE username_key = ?')) {
+          const [salt, hash, pv, key] = bound;
+          const row = db.users.get(String(key));
+          if (!row) return { success: true, results: [], meta: { changes: 0 } };
+          row.password_salt = String(salt);
+          row.password_hash = String(hash);
+          row.password_version = Number(pv);
+          return { success: true, results: [], meta: { changes: 1 } };
+        }
+        if (q.startsWith('INSERT OR IGNORE INTO matches')) {
+          const [
+            match_id,
+            played_at,
+            record_hash,
+            payload_json,
+            uploaded_by,
+            created_at,
+          ] = bound;
+          const id = String(match_id);
+          if (db.matches.has(id)) {
+            return { success: true, results: [], meta: { changes: 0 } };
+          }
+          db.matches.set(id, {
+            match_id: id,
+            played_at: String(played_at),
+            record_hash: String(record_hash),
+            payload_json: String(payload_json),
+            uploaded_by: String(uploaded_by),
+            created_at: String(created_at),
+          });
+          return { success: true, results: [], meta: { changes: 1 } };
+        }
+        throw new Error(`Desteklenmeyen run sorgusu: ${q}`);
+      },
+    };
+    return stmt;
+  }
+}
+
+function makeMemoryKv() {
+  const map = new Map<string, string>();
+  return {
+    getItem: (k: string) => map.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      map.set(k, v);
+    },
+    removeItem: (k: string) => {
+      map.delete(k);
+    },
+  };
+}
+
+function createSampleMatch(
+  matchId: string,
+  playerId: string,
+  displayName: string,
+  playedAt: string,
+): MatchRecord {
+  const config = createStandardRuleConfig({ ranked: true });
+  const participants: [
+    MatchParticipantInput,
+    MatchParticipantInput,
+    MatchParticipantInput,
+    MatchParticipantInput,
+  ] = [
+    {
+      seat: 0,
+      creditedPlayerId: playerId,
+      creditedDisplayName: displayName,
+      isBot: false,
+      startedAsBot: false,
+      excludeFromStats: false,
+    },
+    {
+      seat: 1,
+      creditedPlayerId: BOT_CHARACTERS[0].playerId,
+      creditedDisplayName: BOT_CHARACTERS[0].displayName,
+      isBot: true,
+      startedAsBot: true,
+      excludeFromStats: false,
+    },
+    {
+      seat: 2,
+      creditedPlayerId: BOT_CHARACTERS[1].playerId,
+      creditedDisplayName: BOT_CHARACTERS[1].displayName,
+      isBot: true,
+      startedAsBot: true,
+      excludeFromStats: false,
+    },
+    {
+      seat: 3,
+      creditedPlayerId: BOT_CHARACTERS[2].playerId,
+      creditedDisplayName: BOT_CHARACTERS[2].displayName,
+      isBot: true,
+      startedAsBot: true,
+      excludeFromStats: false,
+    },
+  ];
+
+  return buildMatchRecord({
+    matchId,
+    playedAt,
+    config,
+    participants,
+    totalScores: [-101, 45, 202, 88],
+    hands: [
+      {
+        handNumber: 1,
+        winnerSeat: 0,
+        finishKind: 'normal',
+        scoresBySeat: [-101, 45, 202, 88],
+        penalties: [],
+      },
+    ],
+  });
+}
+
+function createTestHarness() {
+  const db = new MockD1Database();
+  const env: WorkerEnv = {
+    DB: db,
+    REGISTER_SECRET: 'bizim-grup-2026',
+    AUTH_SECRET: 'test-auth-signing-secret-xyz',
+    ADMIN_SECRET: 'super-admin-secret-999',
+  };
+
+  const fetchFn = (input: string, init?: RequestInit): Promise<Response> => {
+    const req = new Request(input, init);
+    return handleWorkerRequest(req, env);
+  };
+
+  return { db, env, fetchFn };
+}
+
+describe('Cloudflare Worker + D1 — Hesap, Kayıt Parolası, Şifre Yönetimi ve Maç Eşitleme', () => {
+  it('kayıt parolası kontrolü, benzersiz kullanıcı adı ve yanlış şifre reddini eksiksiz uygular', async () => {
+    const { fetchFn } = createTestHarness();
+    const client = new CloudSyncClient({
+      baseUrl: 'https://api.example.test',
+      fetchFn,
+      storage: makeMemoryKv(),
+    });
+
+    const info = await client.getInfo();
+    expect(info).toEqual({ ok: true, requiresRegisterSecret: true });
+
+    // 1) Yanlış kayıt parolasıyla kayıt reddedilir
+    const badSecret = await client.register({
+      username: 'Veli',
+      password: '1234',
+      registerSecret: 'yanlis-parola',
+    });
+    expect(badSecret.ok).toBe(false);
+    if (!badSecret.ok) {
+      expect(badSecret.error).toContain('Kayıt parolası hatalı');
+    }
+
+    // 2) Doğru kayıt parolasıyla kayıt başarılı olur
+    const regOk = await client.register({
+      username: 'Veli',
+      password: '1234',
+      registerSecret: 'bizim-grup-2026',
+    });
+    expect(regOk.ok).toBe(true);
+    if (!regOk.ok) return;
+    expect(regOk.session.displayName).toBe('Veli');
+    expect(regOk.session.playerId.length).toBeGreaterThan(8);
+
+    // 3) Aynı kullanıcı adı (büyük/küçük harf farkıyla) ikinci kez alınamaz
+    const dup = await client.register({
+      username: 'veli',
+      password: '2341',
+      registerSecret: 'bizim-grup-2026',
+    });
+    expect(dup.ok).toBe(false);
+    if (!dup.ok) {
+      expect(dup.error).toContain('zaten alınmış');
+    }
+
+    // 4) Yanlış şifreyle giriş reddedilir
+    const wrongPw = await client.login({
+      username: 'Veli',
+      password: '2341',
+    });
+    expect(wrongPw.ok).toBe(false);
+    if (!wrongPw.ok) {
+      expect(wrongPw.error).toContain('Şifre yanlış');
+    }
+
+    // 5) Doğru şifreyle başka cihazdan giriş aynı playerId'yi döndürür
+    const loginOk = await client.login({
+      username: 'VELİ',
+      password: '1234',
+    });
+    expect(loginOk.ok).toBe(true);
+    if (loginOk.ok) {
+      expect(loginOk.session.playerId).toBe(regOk.session.playerId);
+    }
+  });
+
+  it('şifre değiştirme ve yönetici şifre sıfırlama eski oturumu geçersiz kılar', async () => {
+    const { fetchFn } = createTestHarness();
+    const client = new CloudSyncClient({
+      baseUrl: 'https://api.example.test',
+      fetchFn,
+      storage: makeMemoryKv(),
+    });
+
+    const reg = await client.register({
+      username: 'Ali',
+      password: 'eski123',
+      registerSecret: 'bizim-grup-2026',
+    });
+    expect(reg.ok).toBe(true);
+    if (!reg.ok) return;
+    const oldToken = reg.session.token;
+
+    // Yanlış mevcut şifreyle değişim reddedilir
+    const badChange = await client.changePassword(oldToken, {
+      currentPassword: 'yanlis',
+      newPassword: 'yeni456',
+    });
+    expect(badChange.ok).toBe(false);
+
+    // Doğru mevcut şifreyle değişim -> yeni token döner, eski token artık 401 alır
+    const goodChange = await client.changePassword(oldToken, {
+      currentPassword: 'eski123',
+      newPassword: 'yeni456',
+    });
+    expect(goodChange.ok).toBe(true);
+    if (!goodChange.ok) return;
+
+    const oldTokenCheck = await fetchFn('https://api.example.test/api/auth/me', {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${oldToken}` },
+    });
+    expect(oldTokenCheck.status).toBe(401);
+
+    const newTokenCheck = await fetchFn('https://api.example.test/api/auth/me', {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${goodChange.session.token}` },
+    });
+    expect(newTokenCheck.status).toBe(200);
+
+    // Yönetici sıfırlama: yanlış ADMIN_SECRET reddedilir
+    const badAdmin = await fetchFn(
+      'https://api.example.test/api/admin/reset-password',
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Admin-Secret': 'yanlis-admin',
+        },
+        body: JSON.stringify({ username: 'Ali', newPassword: 'gecici789' }),
+      },
+    );
+    expect(badAdmin.status).toBe(403);
+
+    // Yönetici sıfırlama: doğru ADMIN_SECRET şifreyi sıfırlar ve önceki token'ı düşürür
+    const okAdmin = await fetchFn(
+      'https://api.example.test/api/admin/reset-password',
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Admin-Secret': 'super-admin-secret-999',
+        },
+        body: JSON.stringify({ username: 'Ali', newPassword: 'gecici789' }),
+      },
+    );
+    expect(okAdmin.status).toBe(200);
+
+    const revokedAfterReset = await fetchFn(
+      'https://api.example.test/api/auth/me',
+      {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${goodChange.session.token}` },
+      },
+    );
+    expect(revokedAfterReset.status).toBe(401);
+
+    const loginTemp = await client.login({
+      username: 'Ali',
+      password: 'gecici789',
+    });
+    expect(loginTemp.ok).toBe(true);
+  });
+
+  it('telefon ve PC arası çift yönlü otomatik maç eşitleme yapar ve bozuk recordHash kayıtları reddeder', async () => {
+    const { db, fetchFn } = createTestHarness();
+
+    const phoneClient = new CloudSyncClient({
+      baseUrl: 'https://api.example.test',
+      fetchFn,
+      storage: makeMemoryKv(),
+    });
+    const pcClient = new CloudSyncClient({
+      baseUrl: 'https://api.example.test',
+      fetchFn,
+      storage: makeMemoryKv(),
+    });
+
+    const phoneStore = new MemoryMatchStore();
+    const pcStore = new MemoryMatchStore();
+
+    // 1) Telefonda kayıt olup 1v3 bot maçı oynar
+    const reg = await phoneClient.register({
+      username: 'Veli',
+      password: '1234',
+      registerSecret: 'bizim-grup-2026',
+    });
+    expect(reg.ok).toBe(true);
+    if (!reg.ok) return;
+
+    const match1 = createSampleMatch(
+      'match-phone-1',
+      reg.session.playerId,
+      reg.session.displayName,
+      '2026-12-28T10:00:00.000Z',
+    );
+    await phoneStore.saveMatchRecord(match1);
+
+    // Aynı maç birden fazla kez yüklense bile tek kayıt olarak saklanır (idempotent)
+    const up1 = await phoneClient.uploadMatch(reg.session.token, match1);
+    const up2 = await phoneClient.uploadMatch(reg.session.token, match1);
+    expect(up1.ok).toBe(true);
+    expect(up2.ok).toBe(true);
+    expect(db.matches.size).toBe(1);
+
+    // Sahte / içeriği değiştirilmiş recordHash'li maç sunucuda reddedilir
+    const tampered: MatchRecord = {
+      ...match1,
+      matchId: 'match-tampered',
+      players: [
+        { ...match1.players[0], totalScore: -9999 },
+        match1.players[1],
+        match1.players[2],
+        match1.players[3],
+      ],
+    };
+    const badUpload = await phoneClient.uploadMatch(reg.session.token, tampered);
+    expect(badUpload.ok).toBe(false);
+    expect(db.matches.size).toBe(1);
+
+    // 2) PC'den aynı hesapla giriş yapılır -> telefondaki maç otomatik indirilir
+    const pcLogin = await pcClient.login({
+      username: 'Veli',
+      password: '1234',
+    });
+    expect(pcLogin.ok).toBe(true);
+    if (!pcLogin.ok) return;
+
+    const pcSync1 = await pcClient.syncMatches(pcLogin.session.token, pcStore);
+    expect(pcSync1).toMatchObject({ ok: true, downloaded: 1, uploaded: 0 });
+    expect((await pcStore.getAllMatchRecords()).map((r) => r.matchId)).toEqual([
+      'match-phone-1',
+    ]);
+
+    // 3) PC çevrimdışı 2. maçı oynar, sonra tekrar eşitler -> telefon da 2. maçı otomatik alır
+    const match2 = createSampleMatch(
+      'match-pc-2',
+      pcLogin.session.playerId,
+      pcLogin.session.displayName,
+      '2026-12-28T11:00:00.000Z',
+    );
+    await pcStore.saveMatchRecord(match2);
+
+    const pcSync2 = await pcClient.syncMatches(pcLogin.session.token, pcStore);
+    expect(pcSync2).toMatchObject({ ok: true, uploaded: 1, downloaded: 0 });
+    expect(db.matches.size).toBe(2);
+
+    const phoneSync = await phoneClient.syncMatches(
+      reg.session.token,
+      phoneStore,
+    );
+    expect(phoneSync).toMatchObject({ ok: true, uploaded: 0, downloaded: 1 });
+    expect(
+      (await phoneStore.getAllMatchRecords()).map((r) => r.matchId).sort(),
+    ).toEqual(['match-pc-2', 'match-phone-1']);
+  });
+});

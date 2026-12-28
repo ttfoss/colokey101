@@ -1,7 +1,14 @@
 # Aktif Bağlam (Active Context)
 
 ## Mevcut Aşama
-**Aşama 1–5 tamamlandı (`colokey101` + PWA + GitHub Pages hazır).**
+**Aşama 1–5 + Cloudflare Worker + D1 Merkezi Hesap ve Otomatik Eşitleme Altyapısı tamamlandı.**
+
+## Bulut Hesap & Eşitleme Özeti (Cloudflare Worker + D1)
+- `worker/`: Cloudflare Worker + D1 SQLite (`schema.sql`, `wrangler.toml`, `src/index.ts`, `src/d1Types.ts`, `reset-password.sh`, `README.md`) — benzersiz kullanıcı adı + `PBKDF2-SHA256` şifre, `REGISTER_SECRET` kayıt parolası, `HMAC-SHA256` oturum tokenı (`password_version` destekli), şifre değiştirme (`change-password`), yönetici şifre sıfırlama (`admin/reset-password`), sunucu tarafında `verifyMatchRecordIntegrity` doğrulamalı `GET/POST /api/matches` ve tek istekte çift yönlü `/api/matches/sync`.
+- `src/storage/cloudSync.ts`: `VITE_CLOUD_API_URL` üzerinden giriş/kayıt/şifre değiştirme ve sessiz arka plan çift yönlü (offline-first) maç eşitleme.
+- `src/ui/`: `Giriş Yap` / `Kayıt Ol` (`Kayıt Parolası`) + `Hesapsız devam et (Yerel)` giriş penceresi; sade `Profil & Yedek` (oturum durumu, Şifre Değiştir, Çıkış Yap, manuel ilerleme yedeği).
+- `.github/workflows/deploy-pages.yml`: `VITE_CLOUD_API_URL` repo değişkeni üretim derlemesine aktarılır.
+- **Doğrulama:** **11 test dosyasında 91 test yeşil** (`tests/cloud-worker.test.ts` dahil), `tsc --noEmit` (worker dahil) ve `vite build` hatasız.
 
 ## Aşama 5 Kapanış Özeti
 - **Proje Adı, Modlar ve 3 Özel Bot Karakteri (`src/config/`):**

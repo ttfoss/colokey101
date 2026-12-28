@@ -2046,6 +2046,66 @@ body {
   gap: 8px;
 }
 
+.profile-password-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr auto;
+  gap: 8px;
+  align-items: center;
+}
+
+.account-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  margin-left: 6px;
+  border-radius: 5px;
+  background: rgba(91, 164, 245, 0.22);
+  border: 1px solid #5ba4f5;
+  color: #f4ecdc;
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.modal-card--auth {
+  gap: 14px;
+}
+
+.auth-tabs {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.auth-form {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.auth-error {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(242, 184, 75, 0.18);
+  border: 1.5px solid #f2b84b;
+  color: #f4ecdc;
+  font-size: 13px;
+  font-weight: 700;
+  text-align: center;
+}
+
+.auth-local-btn {
+  width: 100%;
+  opacity: 0.88;
+}
+
+@media (orientation: portrait) {
+  .profile-password-row {
+    grid-template-columns: 1fr;
+  }
+}
+
 
 /* =========================================================
    AŞAMA 5: SIRALAMA, KARŞILAŞMA, PUAN GRAFİĞİ, BOT & MOD SEÇİMİ

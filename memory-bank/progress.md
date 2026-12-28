@@ -6,11 +6,12 @@
 - [x] **Aşama 3:** 101 Okey arayüz + ayar ekranı + botlar (tek cihazda 1 insan + 3 bot) + oynanış/kural düzeltmeleri, testleriyle
 - [x] **Aşama 4:** 101 Okey çok oyunculu bağlantı (PeerJS eşler arası ağ + yürütücü + kopyalama) + maç kaydı (`mode: "101"`, IndexedDB & senkronizasyon)
 - [x] **Aşama 5:** `colokey101` sıralama (bireysel + takım, ortalama puan / fewer is better, `Kapışma`/`Isınma`, 3 özel bot karakteri), karşılaşma ekranı, puan grafiği, P2P kayıt bütünlük sertleştirmesi ve PWA + GitHub Pages dağıtımı
+- [x] **Bulut Hesap & Eşitleme (Cloudflare Worker + D1):** Benzersiz kullanıcı adı + şifre + kayıt parolası, şifre değiştirme & yönetici sıfırlama, yerel/hesapsız mod ve otomatik offline-first maç eşitleme
 
 ## Tamamlananlar
 - Tüm 5 aşama ve `colokey101` PWA + GitHub Pages dağıtım hazırlığı tamamlandı.
 - P2P kayıt deposu SHA-256 `recordHash`, el-toplam doğrulaması, in-flight tekilleştirme ve bozuk kayıt otomatik onarımı (self-heal) ile sertleştirildi.
-- **10 test dosyasında 88 test** yeşil, `tsc --noEmit` ve `vite build` (PWA varlıkları dahil) hatasız.
+- **11 test dosyasında 91 test** yeşil, `tsc --noEmit` (worker dahil) ve `vite build` (PWA varlıkları dahil) hatasız.
 - Aşama 5 sonrası iyileştirmeler tamamlandı: 4×3 sade ayar ekranı + aynı alanda `Gelişmiş Ayarlar`, iki ayrı yandan taş çarpanı (`seri ×10` / `çift ×20`), `add_meld`/`add_pairs` ve `layoff_pair_to_pairs_player` ceza akışları, el sonu döküm mükerrer satır düzeltmesi, sade genel sıralama, 4 ıstakada oda içi mevcut puan, kompakt simetrik `Kal`/`Çık` onay popupı, gölgesiz yüzdelik mobil dostu menü ve iki parçalı dikey menü + yatay oyun desteği.
 
 ## Bilinen Sorunlar / Notlar

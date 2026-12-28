@@ -14,6 +14,7 @@ export interface RenderLobbyParams {
   readonly config: RuleConfig;
   readonly prefs: UiPreferences;
   readonly profile: PlayerProfile;
+  readonly isCloudAccount: boolean;
   readonly savedMatchCount: number;
   readonly roomState: RoomState | null;
   readonly connectingRoomCode: string | null;
@@ -107,6 +108,7 @@ export function renderLobbyView(params: RenderLobbyParams): HTMLDivElement {
     config,
     prefs,
     profile,
+    isCloudAccount,
     savedMatchCount,
     roomState,
     connectingRoomCode,
@@ -517,16 +519,19 @@ export function renderLobbyView(params: RenderLobbyParams): HTMLDivElement {
 
   const nameRow = document.createElement('label');
   nameRow.className = 'lobby-name-row';
-  nameRow.innerHTML = `<span>Adınız</span>`;
+  nameRow.innerHTML = `<span>${isCloudAccount ? 'Hesap' : 'Adınız'}</span>`;
   const nameInput = document.createElement('input');
   nameInput.type = 'text';
   nameInput.className = 'settings-text-input';
   nameInput.maxLength = 18;
   nameInput.value = profile.displayName;
-  nameInput.addEventListener('change', () => {
-    const clean = nameInput.value.trim() || 'Sen';
-    onPlayerNameChange(clean);
-  });
+  nameInput.disabled = isCloudAccount;
+  if (!isCloudAccount) {
+    nameInput.addEventListener('change', () => {
+      const clean = nameInput.value.trim() || 'Sen';
+      onPlayerNameChange(clean);
+    });
+  }
   nameRow.appendChild(nameInput);
   seatsBox.appendChild(nameRow);
 

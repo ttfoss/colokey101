@@ -32,16 +32,20 @@ import {
   normalizeRoomCode,
 } from '../net';
 import {
+  CloudSession,
+  CloudSyncClient,
   LocalRoomSnapshotStore,
   MatchRecordRepository,
   PlayerProfile,
+  clearCloudSession,
   createDefaultMatchStore,
   ensurePlayerProfile,
   exportFullBackupJson,
+  generateUuid,
+  loadCloudSession,
   parseFullBackupJson,
-  parsePlayerProfileJson,
+  saveCloudSession,
   savePlayerProfile,
-  serializePlayerProfile,
   updatePlayerDisplayName,
 } from '../storage';
 import { installBackGuard } from './backGuard';
@@ -127,10 +131,22 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
   const initialRoomParam = normalizeRoomCode(urlParams.get('room') ?? '');
 
   let prefs: UiPreferences = loadUiPreferences();
+  const cloudClient = new CloudSyncClient();
+  let cloudSession: CloudSession | null = loadCloudSession();
+
   let profile: PlayerProfile = ensurePlayerProfile({
     defaultName: prefs.playerName,
     markChosen: quickStartParam,
   });
+  if (cloudSession) {
+    profile = {
+      playerId: cloudSession.playerId,
+      displayName: cloudSession.displayName,
+      createdAt: cloudSession.createdAt,
+      nameChosen: true,
+    };
+    savePlayerProfile(profile);
+  }
   if (prefs.playerName !== profile.displayName) {
     prefs = { ...prefs, playerName: profile.displayName };
     saveUiPreferences(prefs);
@@ -161,10 +177,51 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
   };
   refreshMatchCount();
 
+  const applyCloudSession = (session: CloudSession): void => {
+    cloudSession = session;
+    saveCloudSession(session);
+    profile = {
+      playerId: session.playerId,
+      displayName: session.displayName,
+      createdAt: session.createdAt,
+      nameChosen: true,
+    };
+    savePlayerProfile(profile);
+    prefs = { ...prefs, playerName: profile.displayName };
+    saveUiPreferences(prefs);
+  };
+
+  const runCloudSync = (): void => {
+    if (!cloudSession || !cloudClient.isConfigured()) return;
+    const activeToken = cloudSession.token;
+    void cloudClient
+      .syncMatches(activeToken, matchStore)
+      .then((res) => {
+        if (res.unauthorized) {
+          cloudSession = null;
+          clearCloudSession();
+          showNotice('Oturumun yenilenmesi gerekiyor. Profil ekranından tekrar giriş yapabilirsin.');
+          render();
+          return;
+        }
+        if (res.ok && res.downloaded > 0) {
+          refreshMatchCount();
+        }
+      })
+      .catch(() => {
+        // Çevrimdışıysa sessizce yerel devam eder
+      });
+  };
+
+  if (cloudSession && cloudClient.isConfigured()) {
+    runCloudSync();
+  }
+
   const openStatsModal = (): void => {
     activeModal = 'stats';
     render();
     refreshMatchCount();
+    runCloudSync();
   };
 
   // Tek cihaz vs çok oyunculu durum
@@ -192,6 +249,9 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
   let meldPanelSeat: SeatIndex | null = null;
   let activeModal: ActiveModal =
     !profile.nameChosen && !quickStartParam ? 'first-name' : null;
+  let authTab: 'login' | 'register' = 'login';
+  let authError: string | null = null;
+  let authBusy = false;
   let settingsAdvancedOpen = false;
   let openModalMode: 'melds' | 'pairs' = 'melds';
   let uncheckedOpenIds = new Set<string>();
@@ -486,6 +546,7 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
       if (activeModal === 'open') activeModal = null;
       if (m.hand.phase === 'match_over') {
         refreshMatchCount();
+        runCloudSync();
       }
     }
 
@@ -607,7 +668,14 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
       hands: m.completedHands,
     });
 
-    void matchStore.saveMatchRecord(record).then(() => refreshMatchCount());
+    void matchStore.saveMatchRecord(record).then(() => {
+      refreshMatchCount();
+      if (cloudSession && cloudClient.isConfigured()) {
+        void cloudClient
+          .uploadMatch(cloudSession.token, record)
+          .then(() => runCloudSync());
+      }
+    });
   };
 
   const scheduleSoloBotIfNeeded = (): void => {
@@ -1053,10 +1121,14 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
   const handlePageHide = (): void => {
     roomNode?.notifyVisibilityHidden();
   };
+  const handleOnline = (): void => {
+    runCloudSync();
+  };
   if (typeof document.addEventListener === 'function') {
     document.addEventListener('visibilitychange', handleVisibilityChange);
   }
   window.addEventListener('pagehide', handlePageHide);
+  window.addEventListener('online', handleOnline);
 
   // --- POINTER EVENTS SÜRÜKLEME (ÖLÇEKLİ SAHNEDE DOĞRU KONUM) ---
   const findSlotIndexAtPoint = (clientX: number, clientY: number): number | null => {
@@ -2853,82 +2925,217 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
     return backdrop;
   };
 
-  // --- PROFİL & JSON YEDEK MODALI + İLK GİRİŞ AD SEÇİMİ (MADDE 32) ---
+  // --- GİRİŞ / KAYIT / İLK GİRİŞ MODALI & SADE PROFİL EKRANI (MADDE 32) ---
   const renderFirstNameModal = (): HTMLElement => {
     const backdrop = document.createElement('div');
     backdrop.className = 'modal-backdrop';
+    if (profile.nameChosen) {
+      backdrop.addEventListener('click', (e) => {
+        if (e.target === backdrop) {
+          authError = null;
+          activeModal = null;
+          render();
+        }
+      });
+    }
 
     const card = document.createElement('div');
-    card.className = 'modal-card modal-card--confirm';
-    card.innerHTML = `
-      <h2 class="modal-confirm__title">colokey101'e Hoş Geldin</h2>
-      <div class="modal-confirm__desc">
-        Masada görünecek adını seç veya mevcut profilini içe aktar:
-      </div>
-    `;
+    card.className = 'modal-card modal-card--confirm modal-card--auth';
 
-    const input = document.createElement('input');
-    input.type = 'text';
-    input.className = 'settings-text-input modal-confirm__input';
-    input.placeholder = 'Adın (ör. Ali)';
-    input.maxLength = 18;
-    input.value = profile.displayName === 'Sen' ? '' : profile.displayName;
-    card.appendChild(input);
+    if (!cloudClient.isConfigured()) {
+      card.innerHTML = `
+        <h2 class="modal-confirm__title">colokey101'e Hoş Geldin</h2>
+        <div class="modal-confirm__desc">
+          Masada görünecek adını yaz:
+        </div>
+      `;
 
-    const importFileInput = document.createElement('input');
-    importFileInput.type = 'file';
-    importFileInput.accept = '.json,application/json';
-    importFileInput.style.display = 'none';
-    importFileInput.addEventListener('change', () => {
-      const file = importFileInput.files?.[0];
-      if (!file) return;
-      file
-        .text()
-        .then((text) => {
-          const imported = parsePlayerProfileJson(text);
-          profile = imported;
-          savePlayerProfile(profile);
-          prefs = { ...prefs, playerName: profile.displayName };
-          saveUiPreferences(prefs);
-          activeModal = null;
-          showNotice(`"${profile.displayName}" profili yüklendi.`);
-          render();
-          if (initialRoomParam && !roomNode) {
-            connectToRoom(initialRoomParam, false);
-          }
-        })
-        .catch(() => showNotice('Geçersiz profil JSON dosyası.'));
+      const input = document.createElement('input');
+      input.type = 'text';
+      input.className = 'settings-text-input modal-confirm__input';
+      input.placeholder = 'Adın (ör. Ali)';
+      input.maxLength = 18;
+      input.value = profile.displayName === 'Sen' ? '' : profile.displayName;
+      card.appendChild(input);
+
+      const saveBtn = document.createElement('button');
+      saveBtn.type = 'button';
+      saveBtn.className = 'btn btn--primary modal-confirm-btn';
+      saveBtn.textContent = 'Başla';
+      saveBtn.addEventListener('click', () => {
+        const clean = input.value.trim() || 'Oyuncu';
+        profile = updatePlayerDisplayName(clean);
+        prefs = { ...prefs, playerName: profile.displayName };
+        saveUiPreferences(prefs);
+        activeModal = null;
+        render();
+        if (initialRoomParam && !roomNode) {
+          connectToRoom(initialRoomParam, false);
+        }
+      });
+
+      card.appendChild(saveBtn);
+      backdrop.appendChild(card);
+      return backdrop;
+    }
+
+    const title = document.createElement('h2');
+    title.className = 'modal-confirm__title';
+    title.textContent = "colokey101'e Hoş Geldin";
+    card.appendChild(title);
+
+    const tabs = document.createElement('div');
+    tabs.className = 'auth-tabs';
+
+    const loginTabBtn = document.createElement('button');
+    loginTabBtn.type = 'button';
+    loginTabBtn.className = `btn btn--sm${authTab === 'login' ? ' btn--primary' : ''}`;
+    loginTabBtn.textContent = 'Giriş Yap';
+    loginTabBtn.disabled = authBusy;
+    loginTabBtn.addEventListener('click', () => {
+      authTab = 'login';
+      authError = null;
+      render();
     });
-    card.appendChild(importFileInput);
 
-    const actions = document.createElement('div');
-    actions.className = 'modal-confirm-actions';
+    const regTabBtn = document.createElement('button');
+    regTabBtn.type = 'button';
+    regTabBtn.className = `btn btn--sm${authTab === 'register' ? ' btn--primary' : ''}`;
+    regTabBtn.textContent = 'Kayıt Ol';
+    regTabBtn.disabled = authBusy;
+    regTabBtn.addEventListener('click', () => {
+      authTab = 'register';
+      authError = null;
+      render();
+    });
 
-    const impBtn = document.createElement('button');
-    impBtn.type = 'button';
-    impBtn.className = 'btn modal-confirm-btn';
-    impBtn.textContent = 'Profil İçe Aktar';
-    impBtn.addEventListener('click', () => importFileInput.click());
+    tabs.appendChild(loginTabBtn);
+    tabs.appendChild(regTabBtn);
+    card.appendChild(tabs);
 
-    const saveBtn = document.createElement('button');
-    saveBtn.type = 'button';
-    saveBtn.className = 'btn btn--primary modal-confirm-btn';
-    saveBtn.textContent = 'Devam Et';
-    saveBtn.addEventListener('click', () => {
-      const clean = input.value.trim() || 'Oyuncu';
-      profile = updatePlayerDisplayName(clean);
-      prefs = { ...prefs, playerName: profile.displayName };
-      saveUiPreferences(prefs);
+    const form = document.createElement('form');
+    form.className = 'auth-form';
+
+    const userInput = document.createElement('input');
+    userInput.type = 'text';
+    userInput.className = 'settings-text-input modal-confirm__input';
+    userInput.placeholder = 'Kullanıcı adı (ör. Veli)';
+    userInput.maxLength = 18;
+    userInput.autocomplete = 'username';
+    userInput.disabled = authBusy;
+    form.appendChild(userInput);
+
+    const passInput = document.createElement('input');
+    passInput.type = 'password';
+    passInput.className = 'settings-text-input modal-confirm__input';
+    passInput.placeholder = 'Şifre (en az 4 karakter)';
+    passInput.maxLength = 64;
+    passInput.autocomplete =
+      authTab === 'login' ? 'current-password' : 'new-password';
+    passInput.disabled = authBusy;
+    form.appendChild(passInput);
+
+    let regSecretInput: HTMLInputElement | null = null;
+    if (authTab === 'register') {
+      regSecretInput = document.createElement('input');
+      regSecretInput.type = 'password';
+      regSecretInput.className = 'settings-text-input modal-confirm__input';
+      regSecretInput.placeholder = 'Kayıt parolası';
+      regSecretInput.maxLength = 64;
+      regSecretInput.autocomplete = 'off';
+      regSecretInput.disabled = authBusy;
+      form.appendChild(regSecretInput);
+    }
+
+    if (authError) {
+      const errEl = document.createElement('div');
+      errEl.className = 'auth-error';
+      errEl.textContent = `▲ ${authError}`;
+      form.appendChild(errEl);
+    }
+
+    const submitBtn = document.createElement('button');
+    submitBtn.type = 'submit';
+    submitBtn.className = 'btn btn--primary modal-confirm-btn';
+    submitBtn.disabled = authBusy;
+    submitBtn.textContent = authBusy
+      ? 'Bekleniyor…'
+      : authTab === 'login'
+        ? 'Giriş Yap'
+        : 'Kayıt Ol';
+    form.appendChild(submitBtn);
+
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      if (authBusy) return;
+      const username = userInput.value.trim();
+      const password = passInput.value;
+      const registerSecret = regSecretInput?.value.trim() ?? '';
+
+      if (username.length < 2) {
+        authError = 'Kullanıcı adı en az 2 karakter olmalıdır.';
+        render();
+        return;
+      }
+      if (password.length < 4) {
+        authError = 'Şifre en az 4 karakter olmalıdır.';
+        render();
+        return;
+      }
+
+      authBusy = true;
+      authError = null;
+      render();
+
+      const req =
+        authTab === 'login'
+          ? cloudClient.login({ username, password })
+          : cloudClient.register({ username, password, registerSecret });
+
+      void req.then((res) => {
+        authBusy = false;
+        if (!res.ok) {
+          authError = res.error;
+          render();
+          return;
+        }
+        applyCloudSession(res.session);
+        authError = null;
+        activeModal = null;
+        showNotice(`Hoş geldin, ${res.session.displayName}!`);
+        runCloudSync();
+        render();
+        if (initialRoomParam && !roomNode) {
+          connectToRoom(initialRoomParam, false);
+        }
+      });
+    });
+
+    card.appendChild(form);
+
+    const localBtn = document.createElement('button');
+    localBtn.type = 'button';
+    localBtn.className = 'btn btn--sm auth-local-btn';
+    localBtn.disabled = authBusy;
+    localBtn.textContent = profile.nameChosen
+      ? 'Vazgeç (Yerel devam et)'
+      : 'Hesapsız devam et (Yerel)';
+    localBtn.addEventListener('click', () => {
+      const typed = userInput.value.trim();
+      if (!profile.nameChosen || typed.length > 0) {
+        profile = updatePlayerDisplayName(typed || profile.displayName || 'Oyuncu');
+        prefs = { ...prefs, playerName: profile.displayName };
+        saveUiPreferences(prefs);
+      }
+      authError = null;
       activeModal = null;
       render();
       if (initialRoomParam && !roomNode) {
         connectToRoom(initialRoomParam, false);
       }
     });
+    card.appendChild(localBtn);
 
-    actions.appendChild(impBtn);
-    actions.appendChild(saveBtn);
-    card.appendChild(actions);
     backdrop.appendChild(card);
     return backdrop;
   };
@@ -2962,70 +3169,139 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
 
     const meta = document.createElement('div');
     meta.className = 'profile-meta-row';
-    meta.innerHTML = `
-      <span>Kalıcı Kimlik: <code>${profile.playerId.slice(0, 12)}…</code></span>
-      <strong>${savedMatchCount} kayıtlı maç</strong>
-    `;
+    if (cloudSession) {
+      meta.innerHTML = `
+        <span>Hesap: <strong>${cloudSession.displayName}</strong> <span class="account-badge">Bulut</span></span>
+        <strong>${savedMatchCount} kayıtlı maç</strong>
+      `;
+    } else {
+      meta.innerHTML = `
+        <span>Yerel Profil: <strong>${profile.displayName}</strong></span>
+        <strong>${savedMatchCount} kayıtlı maç</strong>
+      `;
+    }
     card.appendChild(meta);
 
-    const nameRow = document.createElement('div');
-    nameRow.className = 'lobby-join-row';
-    const nameInput = document.createElement('input');
-    nameInput.type = 'text';
-    nameInput.className = 'settings-text-input';
-    nameInput.maxLength = 18;
-    nameInput.value = profile.displayName;
-    const renameBtn = document.createElement('button');
-    renameBtn.type = 'button';
-    renameBtn.className = 'btn btn--primary';
-    renameBtn.textContent = 'Adı Kaydet';
-    renameBtn.addEventListener('click', () => {
-      profile = updatePlayerDisplayName(nameInput.value);
-      prefs = { ...prefs, playerName: profile.displayName };
-      saveUiPreferences(prefs);
-      showNotice(`Oyuncu adı "${profile.displayName}" olarak kaydedildi.`);
-      render();
-    });
-    nameRow.appendChild(nameInput);
-    nameRow.appendChild(renameBtn);
-    card.appendChild(nameRow);
+    if (cloudSession) {
+      // Şifre değiştirme bölümü
+      const pwSection = document.createElement('div');
+      pwSection.className = 'settings-section';
+      pwSection.innerHTML = `<div class="settings-section__title">Şifre Değiştir</div>`;
+
+      const pwRow = document.createElement('div');
+      pwRow.className = 'profile-password-row';
+
+      const curPwInput = document.createElement('input');
+      curPwInput.type = 'password';
+      curPwInput.className = 'settings-text-input';
+      curPwInput.placeholder = 'Mevcut şifre';
+      curPwInput.maxLength = 64;
+
+      const newPwInput = document.createElement('input');
+      newPwInput.type = 'password';
+      newPwInput.className = 'settings-text-input';
+      newPwInput.placeholder = 'Yeni şifre (en az 4 karakter)';
+      newPwInput.maxLength = 64;
+
+      const changePwBtn = document.createElement('button');
+      changePwBtn.type = 'button';
+      changePwBtn.className = 'btn btn--primary';
+      changePwBtn.textContent = 'Şifreyi Değiştir';
+      changePwBtn.addEventListener('click', () => {
+        if (!cloudSession) return;
+        const currentPassword = curPwInput.value;
+        const newPassword = newPwInput.value;
+        if (currentPassword.length < 4 || newPassword.length < 4) {
+          showNotice('Mevcut ve yeni şifre en az 4 karakter olmalıdır.');
+          return;
+        }
+        changePwBtn.disabled = true;
+        void cloudClient
+          .changePassword(cloudSession.token, { currentPassword, newPassword })
+          .then((res) => {
+            changePwBtn.disabled = false;
+            if (!res.ok) {
+              showNotice(res.error);
+              return;
+            }
+            applyCloudSession(res.session);
+            curPwInput.value = '';
+            newPwInput.value = '';
+            showNotice('Şifren başarıyla güncellendi.');
+          });
+      });
+
+      pwRow.appendChild(curPwInput);
+      pwRow.appendChild(newPwInput);
+      pwRow.appendChild(changePwBtn);
+      pwSection.appendChild(pwRow);
+      card.appendChild(pwSection);
+
+      const logoutBtn = document.createElement('button');
+      logoutBtn.type = 'button';
+      logoutBtn.className = 'btn';
+      logoutBtn.textContent = 'Çıkış Yap (Yerel Moda Geç)';
+      logoutBtn.addEventListener('click', () => {
+        cloudSession = null;
+        clearCloudSession();
+        profile = {
+          playerId: generateUuid(),
+          displayName: 'Oyuncu',
+          createdAt: new Date().toISOString(),
+          nameChosen: true,
+        };
+        savePlayerProfile(profile);
+        prefs = { ...prefs, playerName: profile.displayName };
+        saveUiPreferences(prefs);
+        showNotice('Hesaptan çıkış yapıldı.');
+        render();
+      });
+      card.appendChild(logoutBtn);
+    } else {
+      const nameRow = document.createElement('div');
+      nameRow.className = 'lobby-join-row';
+      const nameInput = document.createElement('input');
+      nameInput.type = 'text';
+      nameInput.className = 'settings-text-input';
+      nameInput.maxLength = 18;
+      nameInput.value = profile.displayName;
+      const renameBtn = document.createElement('button');
+      renameBtn.type = 'button';
+      renameBtn.className = 'btn btn--primary';
+      renameBtn.textContent = 'Adı Kaydet';
+      renameBtn.addEventListener('click', () => {
+        profile = updatePlayerDisplayName(nameInput.value);
+        prefs = { ...prefs, playerName: profile.displayName };
+        saveUiPreferences(prefs);
+        showNotice(`Oyuncu adı "${profile.displayName}" olarak kaydedildi.`);
+        render();
+      });
+      nameRow.appendChild(nameInput);
+      nameRow.appendChild(renameBtn);
+      card.appendChild(nameRow);
+
+      if (cloudClient.isConfigured()) {
+        const signInBtn = document.createElement('button');
+        signInBtn.type = 'button';
+        signInBtn.className = 'btn btn--primary';
+        signInBtn.textContent = 'Hesaba Giriş Yap / Kayıt Ol';
+        signInBtn.addEventListener('click', () => {
+          authTab = 'login';
+          authError = null;
+          activeModal = 'first-name';
+          render();
+        });
+        card.appendChild(signInBtn);
+      }
+    }
+
+    // Manuel ilerleme (maç geçmişi) yedeği
+    const backupSection = document.createElement('div');
+    backupSection.className = 'settings-section';
+    backupSection.innerHTML = `<div class="settings-section__title">Maç Yedeği (İlerleme Aktarımı)</div>`;
 
     const grid = document.createElement('div');
     grid.className = 'profile-actions-grid';
-
-    const expProfBtn = document.createElement('button');
-    expProfBtn.type = 'button';
-    expProfBtn.className = 'btn';
-    expProfBtn.textContent = 'Profil Dışa Aktar';
-    expProfBtn.addEventListener('click', () => {
-      downloadJsonFile('colokey101-profil.json', serializePlayerProfile(profile));
-      showNotice('Profil JSON dosyası indirildi.');
-    });
-
-    const profFile = document.createElement('input');
-    profFile.type = 'file';
-    profFile.accept = '.json,application/json';
-    profFile.style.display = 'none';
-    profFile.addEventListener('change', () => {
-      const f = profFile.files?.[0];
-      if (!f) return;
-      f.text()
-        .then((txt) => {
-          profile = parsePlayerProfileJson(txt);
-          savePlayerProfile(profile);
-          prefs = { ...prefs, playerName: profile.displayName };
-          saveUiPreferences(prefs);
-          showNotice(`"${profile.displayName}" profili içe aktarıldı.`);
-          render();
-        })
-        .catch(() => showNotice('Geçersiz profil dosyası.'));
-    });
-
-    const impProfBtn = document.createElement('button');
-    impProfBtn.type = 'button';
-    impProfBtn.className = 'btn';
-    impProfBtn.textContent = 'Profil İçe Aktar';
-    impProfBtn.addEventListener('click', () => profFile.click());
 
     const expBackupBtn = document.createElement('button');
     expBackupBtn.type = 'button';
@@ -3051,16 +3327,11 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
       f.text()
         .then(async (txt) => {
           const parsed = parseFullBackupJson(txt);
-          if (parsed.profile) {
-            profile = parsed.profile;
-            savePlayerProfile(profile);
-            prefs = { ...prefs, playerName: profile.displayName };
-            saveUiPreferences(prefs);
-          }
           const res = await matchStore.mergeMatchRecords(parsed.matches);
           refreshMatchCount();
+          runCloudSync();
           showNotice(
-            `Yedek yüklendi: ${res.added} yeni maç eklendi (${res.skipped} atlandı).`,
+            `İlerleme yüklendi: ${res.added} yeni maç eklendi (${res.skipped} atlandı).`,
           );
           render();
         })
@@ -3070,16 +3341,14 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
     const impBackupBtn = document.createElement('button');
     impBackupBtn.type = 'button';
     impBackupBtn.className = 'btn';
-    impBackupBtn.textContent = 'Yedek Yükle (JSON)';
+    impBackupBtn.textContent = 'İlerleme Yükle (JSON)';
     impBackupBtn.addEventListener('click', () => backupFile.click());
 
-    grid.appendChild(expProfBtn);
-    grid.appendChild(impProfBtn);
     grid.appendChild(expBackupBtn);
     grid.appendChild(impBackupBtn);
-    card.appendChild(grid);
-    card.appendChild(profFile);
-    card.appendChild(backupFile);
+    backupSection.appendChild(grid);
+    backupSection.appendChild(backupFile);
+    card.appendChild(backupSection);
 
     backdrop.appendChild(card);
     return backdrop;
@@ -3410,6 +3679,7 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
           config: getActiveConfig(),
           prefs,
           profile,
+          isCloudAccount: cloudSession !== null,
           savedMatchCount,
           roomState: getRoomState(),
           connectingRoomCode,
@@ -3550,6 +3820,7 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     }
     window.removeEventListener('pagehide', handlePageHide);
+    window.removeEventListener('online', handleOnline);
     window.removeEventListener('pointermove', handleGlobalPointerMove);
     window.removeEventListener('pointerup', handleGlobalPointerUp);
     window.removeEventListener('pointercancel', handleGlobalPointerCancel);

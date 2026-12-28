@@ -116,7 +116,17 @@ TypeScript + Vite ile 4 kişilik, Türkçe, sabit `1280×720` ölçeklenen gerç
 29. Sıralama (Leaderboard — yalnızca `Kapışma` 101 Okey maçları): **Bireysel** ve **Takım** tabloları. Bireysel tabloda eşli ve eşsiz maçlar tek tabloda toplanır ve `"Tümü / Eşsiz / Eşli"` filtresi bulunur (varsayılan: `"Tümü"`). Varsayılan sıralama **Ortalama Puan** (az olan iyi), isteğe bağlı **Toplam Puan** (az olan iyi) veya **Kazanma Yüzdesi**. Ayrıca toplam puan, toplam maç, galibiyet, kazanma yüzdesi, en iyi maç (en düşük puan), en kötü maç (en yüksek puan), son 5 maç, bitiş türleri ve yenen ceza gösterilir.
 30. Karşılaşma ekranı: İki oyuncu veya iki takım seçilince aralarındaki `Kapışma` 101 Okey galibiyet, ortalama puan ve toplam puan farkı gösterilir. Eş oldukları maçlar oyuncu karşılaşmasına girmez.
 31. Grafik: Maç maç **ortalama puan** (isteğe bağlı toplam puan) gidişi (düşük/iyi puan yukarıda). Çizgiler renk körü uyumlu paletin yanında farklı çizgi stili, nokta şekli ve ad etiketiyle de ayrılır.
-32. Kayıt ve Bütünlük: İlk girişte ad seçilir, kalıcı `playerId` üretilir, profil dışa/içe aktarılabilir. Biten her maç benzersiz kimlik (`matchId`), tarih, `mode: "101"`, ayarlar, oyuncular, takımlar, el el puanlar, cezalar ve **SHA-256 `recordHash`** ile IndexedDB'ye yazılır. Yalnızca SHA-256 özeti ve el-toplam matematiği tutan kayıtlar kabul edilir. Oyuncular bağlanınca kayıtlar `matchId` bazında yalnızca eklemeli (union-only) olarak çift oluşmadan birleştirilir; yerelde sağlam kayıt asla ezilmez, bozuk kayıt varsa sağlam kopyayla onarılır. JSON yedek alma/yükleme vardır. GitHub API veya token kullanılmaz.
+32. Kayıt, Hesap ve Merkezi Bulut Eşitleme (Cloudflare Worker + D1):
+    - **Hesap sistemi (Cloudflare Worker + D1 — `worker/`):**
+      - Benzersiz `username_key` + `PBKDF2-SHA256` tuzlu şifre özeti + kalıcı `playerId` (`users` tablosu).
+      - Kayıt sırasında `Kullanıcı Adı`, `Şifre` ve sunucu gizli anahtarıyla korunan **Kayıt Parolası** (`REGISTER_SECRET`) istenir.
+      - Giriş yapıldığında `HMAC-SHA256` imzalı oturum tokenı (`AUTH_SECRET`) tarayıcıda saklanır; telefon, tablet ve bilgisayar arasında yalnızca kullanıcı adı ve şifre girerek aynı hesap ve tüm maç geçmişi otomatik taşınır.
+      - Oyuncu kendi şifresini `Profil & Yedek` içinden değiştirebilir (`POST /api/auth/change-password`). Şifresini unutan oyuncunun şifresi yönetici tarafından `ADMIN_SECRET` ile tek komutta geçici şifreye sıfırlanır (`POST /api/admin/reset-password`, `worker/reset-password.sh`).
+      - Hesap açmak istemeyen veya çevrimdışı ilk açılışta olan oyuncu **`Hesapsız devam et (Yerel)`** ile tamamen yerel/P2P modda oynayabilir.
+    - **Maç Kaydı, Bütünlük ve Offline-First Otomatik Eşitleme:**
+      - Biten her maç benzersiz kimlik (`matchId`), tarih, `mode: "101"`, ayarlar, oyuncular, takımlar, el el puanlar, cezalar ve **SHA-256 `recordHash`** ile önce yerel IndexedDB'ye yazılır.
+      - Bulut oturumu aktifse açılışta, girişte, maç bitiminde, internet geri gelince (`online`) ve `Sıralama` açıldığında arka planda otomatik çift yönlü eşitleme yapılır (manuel "Eşitle" düğmesi yoktur). Worker tarafında da `verifyMatchRecordIntegrity` ile SHA-256 ve el-toplam doğrulaması yapılır ve `INSERT OR IGNORE` ile çift kayıt/çakışma önlenir.
+      - P2P eşitleme ve manuel JSON maç yedeği (`İndir / Yükle`) yerelde korunmaya devam eder. GitHub API veya token kullanılmaz.
 33. Aşamalar:
     1. Ortak taş mantığı + `RuleConfig` + maç sonucu tipi (arayüzden bağımsız, testleriyle)
     2. 101 Okey kuralları ve puanlama (arayüzden bağımsız, testleriyle)

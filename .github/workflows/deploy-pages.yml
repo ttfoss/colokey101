@@ -37,6 +37,8 @@ jobs:
         run: npm test && npm run typecheck
 
       - name: Build production bundle
+        env:
+          VITE_CLOUD_API_URL: ${{ vars.VITE_CLOUD_API_URL }}
         run: npm run build
 
       - name: Setup Pages
