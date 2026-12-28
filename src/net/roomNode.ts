@@ -288,7 +288,8 @@ export class RoomNode {
   private currentEpoch = 1;
   private _isExecutor = false;
   private destroyed = false;
-  private autoJoinSent = false;
+  private autoJoinInFlight = false;
+  private intentionallyLeft = false;
   private savedMatchIds = new Set<string>();
 
   private readonly remoteDescriptors = new Map<string, PeerDescriptor>();
@@ -329,9 +330,9 @@ export class RoomNode {
     this.botDelayRangeMs = options.botDelayRangeMs ?? [1000, 1900];
     this.botVoteDelayMs = options.botVoteDelayMs ?? DEFAULT_BOT_VOTE_DELAY_MS;
     this.molaDurationMs = options.molaDurationMs ?? DEFAULT_MOLA_DURATION_MS;
-    this.heartbeatIntervalMs = options.heartbeatIntervalMs ?? 2500;
-    this.heartbeatTimeoutMs = options.heartbeatTimeoutMs ?? 6500;
-    this.proposalTimeoutMs = options.proposalTimeoutMs ?? 4000;
+    this.heartbeatIntervalMs = options.heartbeatIntervalMs ?? 3000;
+    this.heartbeatTimeoutMs = options.heartbeatTimeoutMs ?? 12_000;
+    this.proposalTimeoutMs = options.proposalTimeoutMs ?? 6000;
     this.electionGraceMs = options.electionGraceMs ?? 120;
 
     this.matchSync = new MatchArchiveSyncController({
@@ -640,7 +641,11 @@ export class RoomNode {
     for (const remoteId of this.transport.getConnectedPeerIds()) {
       const last = this.lastPongByPeer.get(remoteId);
       if (last !== undefined && nowMs - last > this.heartbeatTimeoutMs) {
-        this.handlePeerDisconnected(remoteId);
+        if (this.transport.dropPeer) {
+          this.transport.dropPeer(remoteId);
+        } else {
+          this.handlePeerDisconnected(remoteId);
+        }
         continue;
       }
       this.transport.send(remoteId, { type: 'ping', sentAtMs: nowMs });
@@ -1033,14 +1038,22 @@ export class RoomNode {
   }
 
   private maybeAutoJoinRoom(): void {
-    if (this._isExecutor || this.autoJoinSent || this.getMySeat() !== null) {
+    if (
+      this._isExecutor ||
+      this.autoJoinInFlight ||
+      this.intentionallyLeft ||
+      this.getMySeat() !== null
+    ) {
       return;
     }
     const st = this.getState();
     if (!st) return;
 
     if (st.phase === 'lobby') {
-      this.autoJoinSent = true;
+      if (!st.seats.some((s) => s.controller === 'empty')) {
+        return;
+      }
+      this.autoJoinInFlight = true;
       void this.submitCommand({
         type: 'join_room',
         displayName: this.profile.displayName,
@@ -1048,10 +1061,8 @@ export class RoomNode {
         ...(this.providerUrl !== undefined
           ? { providerUrl: this.providerUrl }
           : {}),
-      }).then((res) => {
-        if (!res.ok && !this.destroyed && this.getMySeat() === null) {
-          this.autoJoinSent = false;
-        }
+      }).finally(() => {
+        this.autoJoinInFlight = false;
       });
     } else if (st.phase === 'playing' || st.phase === 'paused') {
       const isReturning = st.seats.some(
@@ -1061,14 +1072,12 @@ export class RoomNode {
             s.controller === 'temp_bot'),
       );
       if (isReturning) {
-        this.autoJoinSent = true;
+        this.autoJoinInFlight = true;
         void this.submitCommand({
           type: 'presence_back',
           displayName: this.profile.displayName,
-        }).then((res) => {
-          if (!res.ok && !this.destroyed && this.getMySeat() === null) {
-            this.autoJoinSent = false;
-          }
+        }).finally(() => {
+          this.autoJoinInFlight = false;
         });
       }
     }
@@ -1674,6 +1683,9 @@ export class RoomNode {
       this.currentEpoch = msg.epoch;
       this.snapshotStore.save(this.roomCode, this.committedEnvelope);
       this.maybeSaveFinalMatchRecord(this.committedEnvelope.roomState);
+      if (!this._isExecutor) {
+        this.maybeAutoJoinRoom();
+      }
       this.emitChange();
       return;
     }
@@ -1694,6 +1706,9 @@ export class RoomNode {
   submitCommand(command: RoomCommand): Promise<RoomCommandResult> {
     if (this.destroyed) {
       return Promise.resolve({ ok: false, error: 'Oda bağlantısı kapalı.' });
+    }
+    if (command.type === 'leave_room') {
+      this.intentionallyLeft = true;
     }
 
     const requestId = `cmd-${generateUuid()}`;

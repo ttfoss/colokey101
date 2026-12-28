@@ -41,6 +41,7 @@ export interface MeshTransport {
   connect(): Promise<string>;
   disconnect(): void;
   connectToPeer(remotePeerId: string): void;
+  dropPeer?(remotePeerId: string): void;
   send(remotePeerId: string, msg: NetMessage): boolean;
   broadcast(msg: NetMessage): void;
   getConnectedPeerIds(): string[];

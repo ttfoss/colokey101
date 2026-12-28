@@ -11,7 +11,8 @@
 ## Tamamlananlar
 - Tüm 5 aşama ve `colokey101` PWA + GitHub Pages dağıtım hazırlığı tamamlandı.
 - P2P kayıt deposu SHA-256 `recordHash`, el-toplam doğrulaması, in-flight tekilleştirme ve bozuk kayıt otomatik onarımı (self-heal) ile sertleştirildi.
-- **11 test dosyasında 97 test** yeşil, `tsc --noEmit` (worker dahil) ve `vite build` (PWA varlıkları dahil) hatasız.
+- **11 test dosyasında 99 test** yeşil, `tsc --noEmit` (worker dahil) ve `vite build` (PWA varlıkları dahil) hatasız.
+- PeerJS JSON kanalı `16.300` bayt sınırı için UTF-8+Base64 parçalama (`encodeWireFrames`/`WireChunkReassembler`), `conn.on('error')` zombi kanal temizliği, `dropPeer` heartbeat kapanışı ve `RoomNode` lobide yeniden oturma (`autoJoinInFlight`) düzeltmeleri eklendi.
 - PeerJS `pendingOutbound` yeniden deneme kilidi, `iceConnectionState` takibi, çoklu STUN, `RoomNode` epoch/`autoJoinSent`/`listId` düzeltmeleri, canlı bağlantı teşhis ekranı (`Tekrar Dene` + VPN uyarısı) ve opsiyonel Cloudflare Worker `/api/turn` desteği eklendi.
 - Oyun içi kalıcı yüzen YouTube penceresi (üst çubukta canlı deste/gösterge/baraj HUD'ı, 8 kenardan görünmez boyutlandırma, `controls=0` hızlı kapanan 0.18 sn özel kontrol çubuğu) ve PeerJS bant dışı `media_sync` ile Seviye 2 canlı senkron birlikte izleme (`▶` rakip rozeti + 4 sn kayma düzeltmesi) eklendi.
 - `LICENSE` (GNU GPLv3), `README.md` (`@sematurkoz` & `@velitegin`, sağlayıcı kurulum ve hesap türleri rehberi), varsayılan sunucusuz 3 seçenekli giriş, akıllı sağlayıcı çözümleme, izole sağlayıcı depoları, P2P `Ad-3b2x` ayrımı, karışık oda sıralamasız koruması, artımlı `since` sync, anında baraj kontrolü ve arka plan bot/ses iyileştirmeleri tamamlandı.

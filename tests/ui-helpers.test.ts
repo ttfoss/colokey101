@@ -19,10 +19,17 @@ import {
 import {
   DEFAULT_STUN_ICE_SERVERS,
   InMemoryMeshHub,
+  MAX_DIRECT_JSON_BYTES,
+  NetMessage,
   RoomNode,
+  WireChunkReassembler,
   computeEffectiveMediaPosition,
+  encodeWireFrames,
   extractUnavailablePeerId,
+  isWireChunkFrame,
+  validateRoomSnapshotIntegrity,
 } from '../src/net';
+import { createStandardRuleConfig } from '../src/config/ruleConfig';
 import {
   MemoryMatchStore,
   MemoryRoomSnapshotStore,
@@ -596,5 +603,151 @@ describe('YouTube Gömülü Oynatıcı URL Çözümleme ve Canlı Senkron', () =
     expect(extractUnavailablePeerId('Network error')).toBeNull();
     expect(extractUnavailablePeerId(undefined)).toBeNull();
     expect(DEFAULT_STUN_ICE_SERVERS.length).toBeGreaterThanOrEqual(4);
+  });
+
+  it('PeerJS JSON kanalı 16.300 bayt sınırını aşan gerçek oyun başlangıcı state_proposal mesajını UTF-8 güvenli parçalayıp eksiksiz birleştirir', async () => {
+    const hub = new InMemoryMeshHub();
+    const p1: PlayerProfile = {
+      playerId: '550e8400-e29b-41d4-a716-446655440001',
+      displayName: 'velinin tokmakçısı',
+      createdAt: '2026-12-28T00:00:00.000Z',
+      nameChosen: true,
+    };
+    const p2: PlayerProfile = {
+      playerId: '550e8400-e29b-41d4-a716-446655440002',
+      displayName: 'şampiyon_ömer_çığ',
+      createdAt: '2026-12-28T00:00:00.000Z',
+      nameChosen: true,
+    };
+
+    const node1 = new RoomNode({
+      roomCode: 'DXEJZ7',
+      profile: p1,
+      initialConfig: createStandardRuleConfig({ paired: true }),
+      isCreator: true,
+      transport: hub.createTransport('DXEJZ7', 0),
+      snapshotStore: new MemoryRoomSnapshotStore(),
+      matchStore: new MemoryMatchStore(),
+      providerUrl: 'https://colokey101-api.velitegin.workers.dev',
+    });
+    const node2 = new RoomNode({
+      roomCode: 'DXEJZ7',
+      profile: p2,
+      isCreator: false,
+      transport: hub.createTransport('DXEJZ7', 1),
+      snapshotStore: new MemoryRoomSnapshotStore(),
+      matchStore: new MemoryMatchStore(),
+      providerUrl: 'https://colokey101-api.velitegin.workers.dev',
+    });
+
+    await node1.start();
+    await node2.start();
+    await new Promise((r) => setTimeout(r, 20));
+
+    expect((await node2.submitCommand({ type: 'change_seat', targetSeat: 2 })).ok).toBe(true);
+    expect((await node1.submitCommand({ type: 'set_ready', ready: true })).ok).toBe(true);
+    expect((await node2.submitCommand({ type: 'set_ready', ready: true })).ok).toBe(true);
+
+    const env = node1.getCommittedEnvelope()!;
+    expect(env.roomState.phase).toBe('playing');
+    const proposalMsg: NetMessage = { type: 'state_proposal', envelope: env };
+
+    const encoder = new TextEncoder();
+    const rawSize = encoder.encode(JSON.stringify(proposalMsg)).byteLength;
+    expect(rawSize).toBeGreaterThan(MAX_DIRECT_JSON_BYTES);
+
+    let seq = 1;
+    const frames = encodeWireFrames(proposalMsg, () => seq++);
+    expect(frames.length).toBeGreaterThanOrEqual(2);
+    for (const frame of frames) {
+      expect(isWireChunkFrame(frame)).toBe(true);
+      const frameBytes = encoder.encode(JSON.stringify(frame)).byteLength;
+      // PeerJS Json._send() 16.300 bayt sınırının kesinlikle altında olmalı
+      expect(frameBytes).toBeLessThan(12_000);
+    }
+
+    const reassembler = new WireChunkReassembler();
+    let decoded: NetMessage | null = null;
+    for (let i = 0; i < frames.length; i++) {
+      const res = reassembler.push(frames[i]!);
+      if (i < frames.length - 1) {
+        expect(res).toBeNull();
+      } else {
+        decoded = res;
+      }
+    }
+
+    expect(decoded).not.toBeNull();
+    expect(decoded?.type).toBe('state_proposal');
+    if (decoded?.type === 'state_proposal') {
+      expect(validateRoomSnapshotIntegrity(decoded.envelope).ok).toBe(true);
+      expect(decoded.envelope.stateHash).toBe(env.stateHash);
+      expect(decoded.envelope.roomState.seats[0].activeDisplayName).toBe('velinin tokmakçısı');
+      expect(decoded.envelope.roomState.seats[2].activeDisplayName).toBe('şampiyon_ömer_çığ');
+    }
+
+    // Küçük mesajlar parçalanmadan tek çerçevede gider
+    const smallMsg: NetMessage = { type: 'ping', sentAtMs: 12345 };
+    const smallFrames = encodeWireFrames(smallMsg, () => seq++);
+    expect(smallFrames).toHaveLength(1);
+    expect(isWireChunkFrame(smallFrames[0])).toBe(false);
+    expect(reassembler.push(smallFrames[0]!)).toEqual(smallMsg);
+
+    node1.destroy();
+    node2.destroy();
+  });
+
+  it('Lobide kısa süreli kopup koltuğu boşalan misafir oyuncu yeniden bağlanınca otomatik tekrar oturur', async () => {
+    const hub = new InMemoryMeshHub();
+    const p1: PlayerProfile = {
+      playerId: 'host-1',
+      displayName: 'Host',
+      createdAt: '2026-12-28T00:00:00.000Z',
+      nameChosen: true,
+    };
+    const p2: PlayerProfile = {
+      playerId: 'guest-2',
+      displayName: 'Misafir',
+      createdAt: '2026-12-28T00:00:00.000Z',
+      nameChosen: true,
+    };
+
+    const t1 = hub.createTransport('LOBBY9', 0);
+    const t2 = hub.createTransport('LOBBY9', 1);
+    const node1 = new RoomNode({
+      roomCode: 'LOBBY9',
+      profile: p1,
+      isCreator: true,
+      transport: t1,
+      snapshotStore: new MemoryRoomSnapshotStore(),
+      matchStore: new MemoryMatchStore(),
+    });
+    const node2 = new RoomNode({
+      roomCode: 'LOBBY9',
+      profile: p2,
+      isCreator: false,
+      transport: t2,
+      snapshotStore: new MemoryRoomSnapshotStore(),
+      matchStore: new MemoryMatchStore(),
+    });
+
+    await node1.start();
+    await node2.start();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(node2.getMySeat()).toBe(1);
+
+    // Bağlantı geçici kopar -> host lobideki misafir koltuğunu boşaltır
+    hub.setPartition([t1.peerId], [t2.peerId]);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(node1.getState()?.seats[1].controller).toBe('empty');
+
+    // Bağlantı geri gelir -> misafir autoJoinInFlight sıfırlandığı için otomatik tekrar oturur!
+    hub.healPartition();
+    await new Promise((r) => setTimeout(r, 40));
+    expect(node2.getMySeat()).not.toBeNull();
+    expect(node1.getState()?.seats.some((s) => s.activePlayerId === 'guest-2')).toBe(true);
+
+    node1.destroy();
+    node2.destroy();
   });
 });

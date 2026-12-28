@@ -298,6 +298,9 @@ export function reconcileSnapshots(
   const sortedGroups = Array.from(groups.values()).sort((a, b) => {
     if (b.count !== a.count) return b.count - a.count;
     if (a.hasExecutor !== b.hasExecutor) return a.hasExecutor ? -1 : 1;
+    if (b.envelope.epoch !== a.envelope.epoch) {
+      return b.envelope.epoch - a.envelope.epoch;
+    }
     return a.minPeerId.localeCompare(b.minPeerId);
   });
 

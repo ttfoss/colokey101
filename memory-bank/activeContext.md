@@ -17,11 +17,13 @@
 
 ## Ağ / PeerJS Sertleştirmesi & Opsiyonel Cloudflare TURN
 - **PeerJS Taşıyıcısı (`src/net/peerJsTransport.ts`):**
+  - **JSON Kanalı Parçalama (`encodeWireFrames` + `WireChunkReassembler`):** PeerJS `serialization: 'json'` kanalı `16.300` bayt (`chunkedMTU`) üstündeki mesajlarda `message-too-big` hatası fırlatıp bağlantıyı düşürüyordu; 106 taşlı oyun başlangıcı / el içi `state_proposal` mesajları `16–40 KB` olduğundan herkes "Hazır" dediğinde eş düşüyordu. `11.000` baytı aşan tüm `NetMessage`'lar artık UTF-8 + Base64 parçalarla (`~8.1 KB` çerçeve) şeffaf biçimde gönderilip birleştirilir; küçük mesajlar tek çerçevede gider.
+  - **Hata/Zombi Kanal Temizliği & `dropPeer`:** `conn.on('error')` artık yarı-açık zombi kanal bırakmadan `conn.close()` çağırır; `dropPeer` heartbeat zaman aşımında ölü WebRTC kanalını temizce kapatıp yeniden bağlanmayı tetikler.
   - `pendingOutbound` zaman aşımı (`7.5 sn`), `peer-unavailable` hedef çözümleme (`extractUnavailablePeerId`) ve `RTCPeerConnection` `iceconnectionstatechange` (`failed`) takibiyle takılı kalma (deadlock) giderildi; hiç eş yokken 3.5 sn'de bir hızlı yeniden deneme yapılır.
   - Çoklu STUN (`stun.l.google.com`, `stun1`, `stun2`, `stun.cloudflare.com`) + opsiyonel TURN `extraIceServers` eklendi; sinyal sunucusu hatası ile dolu yuva ayrıldı.
-- **RoomNode Düzeltmeleri (`src/net/roomNode.ts`):**
-  - `reconcileWithKnownEnvelopes` içindeki ölü `winner.epoch > this.currentEpoch` karşılaştırması `prevEpoch` ile düzeltildi.
-  - `autoJoinSent` başarısız komutta sıfırlanır ve `handleStateSyncResponse` sonrası da `maybeAutoJoinRoom` çalışır; `media_sync` oynatma listesi (`listId`) yayınlarını da destekler.
+- **RoomNode & Bütünlük Düzeltmeleri (`src/net/roomNode.ts`, `src/net/integrity.ts`):**
+  - `reconcileWithKnownEnvelopes` içindeki ölü `winner.epoch > this.currentEpoch` karşılaştırması `prevEpoch` ile düzeltildi; `reconcileSnapshots` aynı sürüm ve eşit oy durumunda daha yüksek `epoch` kopyasını seçer (ağ bölünmesi sonrası eski yürütücü kopyasının yeni `epoch`'u ezmesi engellendi).
+  - Kalıcı kilitlenen `autoJoinSent` yerine `autoJoinInFlight` + `intentionallyLeft` kullanıldı; lobide kısa süreli kopup koltuğu boşalan misafir yeniden bağlanınca otomatik tekrar oturur. Heartbeat zaman aşımı (`12 sn`) ve öneri zaman aşımı (`6 sn`) mobil/TURN uyumlu esnetildi; `media_sync` oynatma listesi (`listId`) yayınlarını da destekler.
 - **Bağlantı Ekranı & Opsiyonel TURN (`src/ui/lobbyView.ts`, `src/ui/gameApp.ts`, `worker/src/index.ts`, `src/storage/cloudSync.ts`):**
   - Canlı geçen süre, sinyal/ICE durumu, 8 sn sonrası (veya ICE `failed` anında) VPN/Opera/güvenlik duvarı uyarısı ve **`Tekrar Dene`** düğmesi eklendi.
   - Worker'da opsiyonel `/api/turn` (`CF_TURN_TOKEN_ID` + `CF_TURN_API_TOKEN` tanımlıysa Cloudflare Calls TURN ICE döner, değilse boş dizi) eklendi.

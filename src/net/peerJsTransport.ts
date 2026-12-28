@@ -23,6 +23,188 @@ export const DEFAULT_STUN_ICE_SERVERS: readonly RTCIceServer[] = [
   { urls: 'stun:stun.cloudflare.com:3478' },
 ];
 
+/**
+ * PeerJS `serialization: 'json'` kanalı 16.300 bayt (chunkedMTU) ve üzeri mesajlarda
+ * `message-too-big` hatası fırlatıp bağlantıyı düşürür. 106 taşlı oyun durumu kolayca
+ * 16–40 KB'ye ulaştığı için eşik üstü mesajlar UTF-8 + Base64 parçalar halinde gönderilir.
+ */
+export const MAX_DIRECT_JSON_BYTES = 11_000;
+export const CHUNK_RAW_BYTES = 6_000;
+const MAX_CHUNKS_PER_MESSAGE = 512;
+const MAX_PENDING_CHUNK_GROUPS = 16;
+const CHUNK_GROUP_TTL_MS = 30_000;
+
+export interface WireChunkFrame {
+  readonly __ckChunk: 1;
+  readonly id: number;
+  readonly idx: number;
+  readonly total: number;
+  readonly b64: string;
+}
+
+const wireEncoder = new TextEncoder();
+const wireDecoder = new TextDecoder();
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = '';
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]!);
+  }
+  return btoa(binary);
+}
+
+function base64ToBytes(b64: string): Uint8Array {
+  const binary = atob(b64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
+export function isWireChunkFrame(raw: unknown): raw is WireChunkFrame {
+  if (typeof raw !== 'object' || raw === null) return false;
+  const obj = raw as Record<string, unknown>;
+  return (
+    obj.__ckChunk === 1 &&
+    typeof obj.id === 'number' &&
+    Number.isInteger(obj.id) &&
+    typeof obj.idx === 'number' &&
+    Number.isInteger(obj.idx) &&
+    typeof obj.total === 'number' &&
+    Number.isInteger(obj.total) &&
+    typeof obj.b64 === 'string'
+  );
+}
+
+/**
+ * Küçük NetMessage'ları doğrudan tek JSON nesnesi olarak bırakır;
+ * MAX_DIRECT_JSON_BYTES sınırını aşan mesajları UTF-8 güvenli Base64 parçalara böler.
+ * Her parça PeerJS'nin 16.300 bayt sınırının güvenle altında (~8.1 KB) kalır.
+ */
+export function encodeWireFrames(
+  msg: NetMessage,
+  nextChunkId: () => number,
+): Array<NetMessage | WireChunkFrame> {
+  const utf8 = wireEncoder.encode(JSON.stringify(msg));
+  if (utf8.byteLength <= MAX_DIRECT_JSON_BYTES) {
+    return [msg];
+  }
+
+  const id = nextChunkId();
+  const total = Math.ceil(utf8.byteLength / CHUNK_RAW_BYTES);
+  const frames: WireChunkFrame[] = [];
+  for (let idx = 0; idx < total; idx++) {
+    const start = idx * CHUNK_RAW_BYTES;
+    const slice = utf8.subarray(start, Math.min(utf8.byteLength, start + CHUNK_RAW_BYTES));
+    frames.push({
+      __ckChunk: 1,
+      id,
+      idx,
+      total,
+      b64: bytesToBase64(slice),
+    });
+  }
+  return frames;
+}
+
+interface PendingChunkGroup {
+  readonly total: number;
+  readonly parts: Array<Uint8Array | null>;
+  receivedCount: number;
+  updatedAtMs: number;
+}
+
+export class WireChunkReassembler {
+  private readonly groups = new Map<number, PendingChunkGroup>();
+
+  push(raw: unknown, nowMs = Date.now()): NetMessage | null {
+    if (typeof raw !== 'object' || raw === null) return null;
+    if (!isWireChunkFrame(raw)) {
+      return raw as NetMessage;
+    }
+
+    if (
+      raw.total < 1 ||
+      raw.total > MAX_CHUNKS_PER_MESSAGE ||
+      raw.idx < 0 ||
+      raw.idx >= raw.total
+    ) {
+      return null;
+    }
+
+    this.pruneStale(nowMs);
+
+    let group = this.groups.get(raw.id);
+    if (!group || group.total !== raw.total) {
+      if (this.groups.size >= MAX_PENDING_CHUNK_GROUPS) {
+        const oldestKey = this.groups.keys().next().value;
+        if (oldestKey !== undefined) this.groups.delete(oldestKey);
+      }
+      group = {
+        total: raw.total,
+        parts: new Array<Uint8Array | null>(raw.total).fill(null),
+        receivedCount: 0,
+        updatedAtMs: nowMs,
+      };
+      this.groups.set(raw.id, group);
+    }
+
+    let bytes: Uint8Array;
+    try {
+      bytes = base64ToBytes(raw.b64);
+    } catch {
+      this.groups.delete(raw.id);
+      return null;
+    }
+
+    if (group.parts[raw.idx] === null) {
+      group.receivedCount++;
+    }
+    group.parts[raw.idx] = bytes;
+    group.updatedAtMs = nowMs;
+
+    if (group.receivedCount < group.total) {
+      return null;
+    }
+
+    this.groups.delete(raw.id);
+
+    let totalLen = 0;
+    for (const part of group.parts) {
+      if (!part) return null;
+      totalLen += part.byteLength;
+    }
+    const merged = new Uint8Array(totalLen);
+    let offset = 0;
+    for (const part of group.parts) {
+      if (!part) return null;
+      merged.set(part, offset);
+      offset += part.byteLength;
+    }
+
+    try {
+      const parsed: unknown = JSON.parse(wireDecoder.decode(merged));
+      if (typeof parsed !== 'object' || parsed === null) return null;
+      return parsed as NetMessage;
+    } catch {
+      return null;
+    }
+  }
+
+  clear(): void {
+    this.groups.clear();
+  }
+
+  private pruneStale(nowMs: number): void {
+    for (const [id, group] of this.groups.entries()) {
+      if (nowMs - group.updatedAtMs > CHUNK_GROUP_TTL_MS) {
+        this.groups.delete(id);
+      }
+    }
+  }
+}
+
 interface PendingOutboundEntry {
   readonly conn: DataConnection;
   readonly timer: ReturnType<typeof setTimeout>;
@@ -57,6 +239,8 @@ export class PeerJsMeshTransport implements MeshTransport {
   private readonly openConnections = new Map<string, DataConnection>();
   private readonly pendingOutbound = new Map<string, PendingOutboundEntry>();
   private readonly silentClosing = new WeakSet<DataConnection>();
+  private readonly reassemblers = new WeakMap<DataConnection, WireChunkReassembler>();
+  private nextChunkId = 1;
   private readonly peerConnectedCbs = new Set<(id: string) => void>();
   private readonly peerDisconnectedCbs = new Set<(id: string) => void>();
   private readonly messageCbs = new Set<(id: string, msg: NetMessage) => void>();
@@ -282,6 +466,8 @@ export class PeerJsMeshTransport implements MeshTransport {
 
   private wireConnection(conn: DataConnection, isOutbound: boolean): void {
     const remoteId = conn.peer;
+    const reassembler = new WireChunkReassembler();
+    this.reassemblers.set(conn, reassembler);
 
     this.watchIceState(conn, remoteId);
 
@@ -301,6 +487,7 @@ export class PeerJsMeshTransport implements MeshTransport {
           (isOutbound && this._peerId < remoteId);
         if (keepIncoming) {
           this.silentClosing.add(existing);
+          this.reassemblers.get(existing)?.clear();
           try {
             existing.close();
           } catch {
@@ -309,6 +496,7 @@ export class PeerJsMeshTransport implements MeshTransport {
           this.openConnections.set(remoteId, conn);
         } else {
           this.silentClosing.add(conn);
+          reassembler.clear();
           try {
             conn.close();
           } catch {
@@ -326,6 +514,7 @@ export class PeerJsMeshTransport implements MeshTransport {
     };
 
     const handleClose = () => {
+      reassembler.clear();
       if (this.pendingOutbound.get(remoteId)?.conn === conn) {
         this.clearPendingOutbound(remoteId, false);
       }
@@ -338,14 +527,26 @@ export class PeerJsMeshTransport implements MeshTransport {
       }
     };
 
+    const handleError = () => {
+      handleClose();
+      // Hata sonrası yarı-açık zombi kanal bırakma; her iki taraf temizce kapanıp yeniden bağlansın
+      this.silentClosing.add(conn);
+      try {
+        conn.close();
+      } catch {
+        // Yoksay
+      }
+    };
+
     conn.on('open', handleOpen);
     conn.on('close', handleClose);
-    conn.on('error', handleClose);
+    conn.on('error', handleError);
     conn.on('data', (raw: unknown) => {
       if (this.destroyed) return;
-      if (typeof raw !== 'object' || raw === null) return;
+      const decoded = reassembler.push(raw);
+      if (!decoded) return;
       for (const cb of Array.from(this.messageCbs)) {
-        cb(remoteId, raw as NetMessage);
+        cb(remoteId, decoded);
       }
     });
 
@@ -378,27 +579,52 @@ export class PeerJsMeshTransport implements MeshTransport {
     }, this.probeIntervalMs);
   }
 
-  send(remotePeerId: string, msg: NetMessage): boolean {
-    if (this.destroyed) return false;
+  dropPeer(remotePeerId: string): void {
     const conn = this.openConnections.get(remotePeerId);
-    if (!conn || !conn.open) return false;
+    if (!conn) return;
+    this.openConnections.delete(remotePeerId);
+    this.reassemblers.get(conn)?.clear();
+    this.silentClosing.add(conn);
     try {
-      conn.send(msg);
+      conn.close();
+    } catch {
+      // Yoksay
+    }
+    for (const cb of Array.from(this.peerDisconnectedCbs)) {
+      cb(remotePeerId);
+    }
+  }
+
+  private sendFramesToConnection(
+    remotePeerId: string,
+    conn: DataConnection,
+    msg: NetMessage,
+  ): boolean {
+    if (!conn.open) return false;
+    const frames = encodeWireFrames(msg, () => this.nextChunkId++);
+    try {
+      for (const frame of frames) {
+        conn.send(frame);
+      }
       return true;
     } catch {
+      this.dropPeer(remotePeerId);
       return false;
     }
   }
 
+  send(remotePeerId: string, msg: NetMessage): boolean {
+    if (this.destroyed) return false;
+    const conn = this.openConnections.get(remotePeerId);
+    if (!conn || !conn.open) return false;
+    return this.sendFramesToConnection(remotePeerId, conn, msg);
+  }
+
   broadcast(msg: NetMessage): void {
     if (this.destroyed) return;
-    for (const [remoteId, conn] of this.openConnections.entries()) {
+    for (const [remoteId, conn] of Array.from(this.openConnections.entries())) {
       if (!conn.open) continue;
-      try {
-        conn.send(msg);
-      } catch {
-        this.openConnections.delete(remoteId);
-      }
+      this.sendFramesToConnection(remoteId, conn, msg);
     }
   }
 
