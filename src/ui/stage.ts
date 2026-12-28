@@ -72,6 +72,7 @@ export function createFixedStage(mountTarget: HTMLElement): StageController {
     if (layoutMode === 'fluid-menu') {
       root.classList.add('viewport-shell--fluid');
       stage.classList.add('fixed-stage--fluid');
+      root.style.height = `${Math.round(vh)}px`;
       stage.style.width = '100%';
       stage.style.height = '100%';
       stage.style.transform = 'none';
@@ -80,6 +81,7 @@ export function createFixedStage(mountTarget: HTMLElement): StageController {
     } else {
       root.classList.remove('viewport-shell--fluid');
       stage.classList.remove('fixed-stage--fluid');
+      root.style.height = '';
       stage.style.width = `${UI_THEME.stageWidth}px`;
       stage.style.height = `${UI_THEME.stageHeight}px`;
 

@@ -2307,19 +2307,27 @@ body {
    ========================================================= */
 .viewport-shell--fluid {
   display: block;
+  height: 100%;
+  height: 100dvh;
+  touch-action: pan-y;
 }
 
 .fixed-stage--fluid {
   width: 100%;
   height: 100%;
   transform: none;
+  touch-action: pan-y;
 }
 
 .fixed-stage--fluid .lobby-screen,
 .fixed-stage--fluid .modal-backdrop {
   width: 100%;
   height: 100%;
-  padding: 2vh 2vw;
+  padding:
+    max(10px, env(safe-area-inset-top))
+    max(12px, env(safe-area-inset-right))
+    max(10px, env(safe-area-inset-bottom))
+    max(12px, env(safe-area-inset-left));
 }
 
 .fixed-stage--fluid .lobby-card,
@@ -2328,97 +2336,98 @@ body {
 .fixed-stage--fluid .modal-card--settings,
 .fixed-stage--fluid .modal-card--breakdown,
 .fixed-stage--fluid .modal-card--stats {
-  width: 96vw;
-  height: 96vh;
-  max-width: 96vw;
-  max-height: 96vh;
-  padding: clamp(12px, 2.2vh, 24px) clamp(14px, 2.2vw, 28px);
-  gap: clamp(10px, 1.6vh, 16px);
+  width: 100%;
+  height: 100%;
+  max-width: 100%;
+  max-height: 100%;
+  padding: clamp(10px, 2dvh, 22px) clamp(12px, 2vw, 26px);
+  gap: clamp(8px, 1.5dvh, 14px);
   box-shadow: none;
+  touch-action: pan-y;
 }
 
 .fixed-stage--fluid .modal-card--confirm {
-  width: min(440px, 90vw);
+  width: min(440px, 92%);
   height: auto;
-  max-width: min(440px, 90vw);
-  max-height: 90vh;
-  padding: 26px 28px;
+  max-width: min(440px, 92%);
+  max-height: 92%;
+  padding: 24px 26px;
   gap: 16px;
 }
 
 .fixed-stage--fluid .lobby-title,
 .fixed-stage--fluid .modal-card__title {
-  font-size: clamp(22px, 3.2vh, 32px);
+  font-size: clamp(20px, 3dvh, 30px);
 }
 
 .fixed-stage--fluid .lobby-sub {
-  font-size: clamp(13px, 1.8vh, 16px);
+  font-size: clamp(12px, 1.7dvh, 15px);
 }
 
 .fixed-stage--fluid .lobby-box__title,
 .fixed-stage--fluid .settings-section__title {
-  font-size: clamp(13px, 1.6vh, 15px);
+  font-size: clamp(12px, 1.5dvh, 14px);
 }
 
 .fixed-stage--fluid .lobby-seat-row,
 .fixed-stage--fluid .lobby-summary-list,
 .fixed-stage--fluid .lobby-name-row {
-  font-size: clamp(14px, 1.8vh, 16px);
+  font-size: clamp(13px, 1.7dvh, 15px);
 }
 
 .fixed-stage--fluid .lobby-seat-row {
-  padding: clamp(8px, 1.2vh, 11px) 12px;
+  padding: clamp(6px, 1.1dvh, 10px) 12px;
 }
 
 .fixed-stage--fluid .btn {
-  height: clamp(40px, 5.4vh, 48px);
-  padding: 0 clamp(14px, 1.8vw, 20px);
-  font-size: clamp(14px, 1.8vh, 16px);
+  height: clamp(38px, 5dvh, 46px);
+  padding: 0 clamp(12px, 1.8vw, 18px);
+  font-size: clamp(13px, 1.7dvh, 15px);
 }
 
 .fixed-stage--fluid .btn--sm {
-  height: clamp(34px, 4.4vh, 40px);
+  height: clamp(32px, 4.2dvh, 38px);
   padding: 0 12px;
-  font-size: clamp(13px, 1.6vh, 14px);
+  font-size: clamp(12px, 1.5dvh, 14px);
 }
 
 .fixed-stage--fluid .lobby-start-btn {
-  min-width: clamp(170px, 20vw, 230px);
-  height: clamp(44px, 6vh, 52px);
-  font-size: clamp(15px, 2vh, 18px);
+  min-width: clamp(150px, 18vw, 220px);
+  height: clamp(42px, 5.6dvh, 50px);
+  font-size: clamp(14px, 1.9dvh, 17px);
 }
 
 .fixed-stage--fluid .modal-confirm-btn {
-  height: 54px;
+  height: 52px;
   font-size: 17px;
 }
 
 .fixed-stage--fluid .settings-text-input {
-  height: clamp(38px, 5vh, 44px);
-  font-size: clamp(14px, 1.8vh, 15px);
+  height: clamp(36px, 4.8dvh, 42px);
+  font-size: clamp(13px, 1.7dvh, 15px);
 }
 
 .fixed-stage--fluid .penalty-stepper {
-  height: clamp(38px, 5vh, 44px);
+  height: clamp(36px, 4.8dvh, 42px);
 }
 
 .fixed-stage--fluid .penalty-stepper__btn {
-  width: clamp(34px, 4.2vh, 40px);
-  height: clamp(32px, 4vh, 36px);
-  font-size: 19px;
+  width: clamp(32px, 4dvh, 38px);
+  height: clamp(30px, 3.8dvh, 34px);
+  font-size: 18px;
 }
 
 .fixed-stage--fluid .penalty-stepper__val {
-  font-size: clamp(14px, 1.8vh, 16px);
+  font-size: clamp(13px, 1.7dvh, 15px);
 }
 
 .fixed-stage--fluid .settings-field {
-  font-size: clamp(12.5px, 1.6vh, 14px);
+  font-size: clamp(12px, 1.5dvh, 13.5px);
   gap: 5px;
 }
 
 .fixed-stage--fluid .settings-field--toggle {
-  padding: clamp(8px, 1.2vh, 12px) 12px;
+  padding: clamp(7px, 1.1dvh, 11px) 12px;
 }
 
 .fixed-stage--fluid .settings-field--toggle input[type='checkbox'] {
@@ -2427,22 +2436,22 @@ body {
 }
 
 .fixed-stage--fluid .lobby-body-grid {
-  gap: clamp(12px, 1.8vw, 20px);
+  gap: clamp(10px, 1.6vw, 18px);
 }
 
 .fixed-stage--fluid .lobby-box {
-  padding: clamp(12px, 1.8vh, 20px) clamp(14px, 1.8vw, 22px);
-  gap: clamp(8px, 1.3vh, 14px);
+  padding: clamp(10px, 1.6dvh, 18px) clamp(12px, 1.6vw, 20px);
+  gap: clamp(6px, 1.2dvh, 12px);
 }
 
 .fixed-stage--fluid .settings-section {
-  padding: clamp(10px, 1.5vh, 14px) clamp(12px, 1.6vw, 18px);
-  gap: clamp(8px, 1.1vh, 10px);
+  padding: clamp(8px, 1.4dvh, 14px) clamp(10px, 1.5vw, 16px);
+  gap: clamp(6px, 1dvh, 10px);
 }
 
 .fixed-stage--fluid .settings-grid--4x3 {
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: clamp(8px, 1.2vh, 12px);
+  gap: clamp(6px, 1.1dvh, 11px);
 }
 
 .fixed-stage--fluid .stats-chart-wrap {
@@ -2519,10 +2528,15 @@ body {
   }
 }
 
-@media (max-height: 540px) {
+/* Kısa ekranlarda (ör. yatay telefon tarayıcı adres çubuğu açıkken) kesilme olmaz */
+@media (max-height: 620px) {
   .fixed-stage--fluid .lobby-screen,
   .fixed-stage--fluid .modal-backdrop {
-    padding: 1.5vh 1.5vw;
+    padding:
+      max(6px, env(safe-area-inset-top))
+      max(8px, env(safe-area-inset-right))
+      max(6px, env(safe-area-inset-bottom))
+      max(8px, env(safe-area-inset-left));
   }
 
   .fixed-stage--fluid .lobby-card,
@@ -2531,69 +2545,87 @@ body {
   .fixed-stage--fluid .modal-card--settings,
   .fixed-stage--fluid .modal-card--breakdown,
   .fixed-stage--fluid .modal-card--stats {
-    width: 97vw;
-    height: 97vh;
-    max-width: 97vw;
-    max-height: 97vh;
-    padding: 8px 12px;
-    gap: 6px;
+    width: 100%;
+    height: 100%;
+    max-width: 100%;
+    max-height: 100%;
+    padding: 10px 14px;
+    gap: 8px;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .fixed-stage--fluid .lobby-body-grid {
+    flex: 0 0 auto;
+    gap: 10px;
+  }
+
+  .fixed-stage--fluid .lobby-box {
+    overflow: visible;
+    padding: 10px 12px;
+    gap: 7px;
   }
 
   .fixed-stage--fluid .modal-card--confirm {
-    width: min(420px, 90vw);
+    width: min(420px, 92%);
     height: auto;
-    max-width: min(420px, 90vw);
-    max-height: 90vh;
+    max-width: min(420px, 92%);
+    max-height: 92%;
     padding: 18px 20px;
+    overflow-y: auto;
   }
 
   .fixed-stage--fluid .lobby-title,
   .fixed-stage--fluid .modal-card__title {
-    font-size: 17px;
+    font-size: 18px;
   }
 
   .fixed-stage--fluid .lobby-sub,
   .fixed-stage--fluid .lobby-summary-list,
   .fixed-stage--fluid .lobby-seat-row,
   .fixed-stage--fluid .settings-field {
-    font-size: 11px;
+    font-size: 12px;
+  }
+
+  .fixed-stage--fluid .lobby-seat-row {
+    padding: 5px 9px;
   }
 
   .fixed-stage--fluid .btn {
-    height: 30px;
+    height: 34px;
+    padding: 0 12px;
+    font-size: 13px;
+  }
+
+  .fixed-stage--fluid .btn--sm {
+    height: 28px;
     padding: 0 10px;
     font-size: 12px;
   }
 
-  .fixed-stage--fluid .btn--sm {
-    height: 25px;
-    padding: 0 8px;
-    font-size: 11px;
-  }
-
   .fixed-stage--fluid .lobby-start-btn {
-    height: 34px;
-    font-size: 13px;
+    height: 36px;
+    font-size: 14px;
   }
 
   .fixed-stage--fluid .modal-confirm-btn {
-    height: 44px;
+    height: 46px;
     font-size: 15px;
   }
 
   .fixed-stage--fluid .settings-text-input,
   .fixed-stage--fluid .penalty-stepper {
-    height: 28px;
-    font-size: 12px;
+    height: 32px;
+    font-size: 12.5px;
   }
 
   .fixed-stage--fluid .penalty-stepper__btn {
-    width: 26px;
-    height: 22px;
+    width: 28px;
+    height: 26px;
   }
 
   .fixed-stage--fluid .settings-grid--4x3 {
     grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 5px;
+    gap: 6px;
   }
 }
