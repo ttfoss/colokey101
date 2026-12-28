@@ -19,7 +19,6 @@ export interface RenderSettingsModalParams {
   readonly config: RuleConfig;
   readonly prefs: UiPreferences;
   readonly locked: boolean;
-  readonly isOffline: boolean;
   readonly onConfigChange: (next: RuleConfig) => void;
   readonly onPrefsChange: (next: UiPreferences) => void;
   readonly onClose: () => void;
@@ -40,7 +39,6 @@ export function renderSettingsModal(
     config,
     prefs,
     locked,
-    isOffline,
     onConfigChange,
     onPrefsChange,
     onClose,
@@ -56,7 +54,7 @@ export function renderSettingsModal(
   const card = document.createElement('div');
   card.className = 'modal-card modal-card--settings';
 
-  const isRanked = !isOffline && config.okey101.ranked;
+  const isRanked = config.okey101.ranked;
 
   const head = document.createElement('div');
   head.className = 'modal-card__head';
@@ -204,11 +202,6 @@ export function renderSettingsModal(
   const fmtPenalty = (v: number) => (v === 0 ? 'Kapalı' : String(v));
 
   addToggleField('Kapışma modu (Sıralamaya dahil)', isRanked, (v) => {
-    if (v && isOffline) {
-      onNotify('Kapışma için internet bağlantısı gerekir.');
-      update101({ ranked: false });
-      return;
-    }
     update101({ ranked: v });
   });
   addStepperField('Toplam el sayısı', c.totalHands, 1, 21, 1, (v) =>
@@ -368,7 +361,7 @@ export function renderSettingsModal(
   resetBtn.addEventListener('click', () => {
     const std = createStandardRuleConfig({
       paired: config.okey101.paired,
-      ranked: !isOffline,
+      ranked: config.okey101.ranked,
     });
     onConfigChange(std);
     onNotify('Standart kurallara dönüldü.');

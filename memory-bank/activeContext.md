@@ -6,7 +6,8 @@
 ## Aşama 5 Kapanış Özeti
 - **Proje Adı, Modlar ve 3 Özel Bot Karakteri (`src/config/`):**
   - Proje **`colokey101`** olarak adlandırıldı (`package.json`, `index.html`, lobi ve PWA manifesti).
-  - Otomatik `"Sıralama dışı"` kavramı kaldırıldı; maç öncesi elle seçilen **`Kapışma`** (sıralamaya dahil, varsayılan `ranked: true`) ve **`Isınma`** (sıralamasız, `ranked: false`) modları eklendi. Çevrimdışı iken `Kapışma` seçilemez (`"Kapışma için internet bağlantısı gerekir"` uyarısı, `Isınma` seçili kalır).
+  - Otomatik `"Sıralama dışı"` kavramı kaldırıldı; maç öncesi elle seçilen **`Kapışma`** (sıralamaya dahil, varsayılan `ranked: true`) ve **`Isınma`** (sıralamasız, `ranked: false`) modları eklendi. Çevrimdışı tek kişilikte de serbestçe seçilebilir, tüm ayarlar (`Kapışma`/`Isınma` dahil) yerelde hatırlanır ve 1v3 bot maçından çıkıldığında maç doğrudan iptal olur (firar cezası yok).
+  - Ana lobi ve açılan tüm alt pencereler (`Ayarlar`, `Sıralama`, `Profil & Yedek`, `Aç`, `Puan Tablosu`, `El/Maç Sonu`, `Çıkış Onayı`) sabit `1280×720` sahneye yakın tek ortak `1240×688` çerçeve boyutunda ve 5 sütunlu kaydırmasız ayar ızgarasıyla birleştirildi.
   - Sabit kimlikli 3 bot karakteri ([bots.ts](file:///home/velitegin/.antigravity/src/config/bots.ts)) eklendi: **`Polat Perimdar`**, **`Joker Ziya`**, **`Gösterge Necmi`**. `Kapışma` maçlarında gerçek karakterler olarak sıralamaya katılırlar.
 - **P2P Kayıt Bütünlük Sertleştirmesi (`src/core/hash.ts`, `src/match/scoring.ts`, `src/storage/matchStore.ts`, `src/net/matchSync.ts`, `src/net/roomNode.ts`):**
   - Her `MatchRecord` bitişte SHA-256 `recordHash` ile mühürlenir; `verifyMatchRecordIntegrity` hem SHA-256 özetini hem el-toplam / ceza-toplam / takım-toplam / kazanan tutarlılığını doğrular.

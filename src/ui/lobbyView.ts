@@ -15,7 +15,6 @@ export interface RenderLobbyParams {
   readonly prefs: UiPreferences;
   readonly profile: PlayerProfile;
   readonly savedMatchCount: number;
-  readonly isOffline: boolean;
   readonly roomState: RoomState | null;
   readonly connectingRoomCode: string | null;
   readonly connectedPeerCount: number;
@@ -68,7 +67,6 @@ function teamLabelForSeat(seat: SeatIndex, paired: boolean): string {
 function renderModeSwitch(
   effectiveRanked: boolean,
   disabled: boolean,
-  isOffline: boolean,
   onToggleRanked: (ranked: boolean) => void,
 ): HTMLElement {
   const wrap = document.createElement('div');
@@ -77,14 +75,14 @@ function renderModeSwitch(
   const kapismaBtn = document.createElement('button');
   kapismaBtn.type = 'button';
   kapismaBtn.className = `btn btn--sm${effectiveRanked ? ' btn--primary' : ''}`;
-  kapismaBtn.textContent = isOffline ? 'Kapışma (İnternet gerekir)' : 'Kapışma';
+  kapismaBtn.textContent = 'Kapışma (Sıralamalı)';
   kapismaBtn.disabled = disabled;
   kapismaBtn.addEventListener('click', () => onToggleRanked(true));
 
   const isinmaBtn = document.createElement('button');
   isinmaBtn.type = 'button';
   isinmaBtn.className = `btn btn--sm${!effectiveRanked ? ' btn--primary' : ''}`;
-  isinmaBtn.textContent = 'Isınma';
+  isinmaBtn.textContent = 'Isınma (Sıralamasız)';
   isinmaBtn.disabled = disabled;
   isinmaBtn.addEventListener('click', () => onToggleRanked(false));
 
@@ -99,7 +97,6 @@ export function renderLobbyView(params: RenderLobbyParams): HTMLDivElement {
     prefs,
     profile,
     savedMatchCount,
-    isOffline,
     roomState,
     connectingRoomCode,
     connectedPeerCount,
@@ -308,7 +305,7 @@ export function renderLobbyView(params: RenderLobbyParams): HTMLDivElement {
   // --- 3) ÇOK OYUNCULU ODA LOBİSİ ---
   if (roomState && roomState.phase === 'lobby') {
     const activeConfig = roomState.config;
-    const effectiveRanked = !isOffline && activeConfig.okey101.ranked;
+    const effectiveRanked = activeConfig.okey101.ranked;
     const isPaired = activeConfig.okey101.paired;
     const isCreator = roomState.creatorPlayerId === profile.playerId;
     const mySlot = mySeat !== null ? roomState.seats[mySeat] : null;
@@ -409,7 +406,7 @@ export function renderLobbyView(params: RenderLobbyParams): HTMLDivElement {
     summaryBox.className = 'lobby-box';
     summaryBox.innerHTML = `<div class="lobby-box__title">Aktif Masa Ayarları</div>`;
     summaryBox.appendChild(
-      renderModeSwitch(effectiveRanked, !isCreator, isOffline, onToggleRanked),
+      renderModeSwitch(effectiveRanked, !isCreator, onToggleRanked),
     );
     const summaryList = document.createElement('ul');
     summaryList.className = 'lobby-summary-list';
@@ -465,7 +462,7 @@ export function renderLobbyView(params: RenderLobbyParams): HTMLDivElement {
   }
 
   // --- 4) ANA LOBİ (TEK CİHAZ + ODA KUR / ODAYA KATIL) ---
-  const effectiveRanked = !isOffline && config.okey101.ranked;
+  const effectiveRanked = config.okey101.ranked;
   const isPaired = config.okey101.paired;
 
   const head = document.createElement('div');
@@ -473,7 +470,7 @@ export function renderLobbyView(params: RenderLobbyParams): HTMLDivElement {
   head.innerHTML = `
     <div>
       <h1 class="lobby-title">colokey101</h1>
-      <div class="lobby-sub">21/22 taş · ${config.okey101.totalHands} el · Kayıtlı maç: ${savedMatchCount}${isOffline ? ' · Çevrimdışı (Isınma)' : ''}</div>
+      <div class="lobby-sub">21/22 taş · ${config.okey101.totalHands} el · Kayıtlı maç: ${savedMatchCount}</div>
     </div>
     <div class="lobby-head__right">
       <span class="rule-badge ${effectiveRanked ? 'rule-badge--std' : 'rule-badge--unranked'}">
@@ -579,7 +576,7 @@ export function renderLobbyView(params: RenderLobbyParams): HTMLDivElement {
   summaryBox.className = 'lobby-box';
   summaryBox.innerHTML = `<div class="lobby-box__title">Maç Modu ve Ayarlar</div>`;
   summaryBox.appendChild(
-    renderModeSwitch(effectiveRanked, false, isOffline, onToggleRanked),
+    renderModeSwitch(effectiveRanked, false, onToggleRanked),
   );
 
   const summaryList = document.createElement('ul');

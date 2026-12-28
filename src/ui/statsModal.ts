@@ -146,11 +146,11 @@ function renderSvgChart(
   const yMin = minVal - padVal;
   const yMax = maxVal + padVal;
 
-  const W = 940;
-  const H = 310;
+  const W = 1140;
+  const H = 430;
   const padL = 62;
-  const padR = 148;
-  const padT = 26;
+  const padR = 172;
+  const padT = 24;
   const padB = 34;
   const plotW = W - padL - padR;
   const plotH = H - padT - padB;

@@ -143,9 +143,6 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
   let cachedMatchRecords: MatchRecord[] = [];
   const statsModalState = createInitialStatsModalState();
 
-  const isOffline = (): boolean =>
-    typeof navigator !== 'undefined' && navigator.onLine === false;
-
   const refreshMatchCount = (): void => {
     void matchStore
       .getAllMatchRecords()
@@ -667,12 +664,8 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
     menuOpen = false;
     votesOpen = false;
 
-    const effectiveConfig: RuleConfig = isOffline()
-      ? { ...config, okey101: { ...config.okey101, ranked: false } }
-      : config;
-
     soloMatch = createOkey101Match({
-      config: effectiveConfig,
+      config,
       dealerSeat: randomDealer,
       seatPlayerIds: [
         profile.playerId,
@@ -1059,17 +1052,10 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
   const handlePageHide = (): void => {
     roomNode?.notifyVisibilityHidden();
   };
-  const handleConnectivityChange = (): void => {
-    if (screen === 'lobby' || activeModal === 'settings') {
-      render();
-    }
-  };
   if (typeof document.addEventListener === 'function') {
     document.addEventListener('visibilitychange', handleVisibilityChange);
   }
   window.addEventListener('pagehide', handlePageHide);
-  window.addEventListener('online', handleConnectivityChange);
-  window.addEventListener('offline', handleConnectivityChange);
 
   // --- POINTER EVENTS SÜRÜKLEME (ÖLÇEKLİ SAHNEDE DOĞRU KONUM) ---
   const findSlotIndexAtPoint = (clientX: number, clientY: number): number | null => {
@@ -3129,7 +3115,6 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
         config: getActiveConfig(),
         prefs,
         locked,
-        isOffline: isOffline(),
         onConfigChange: (next) => {
           config = next;
           saveLastRuleConfig(config);
@@ -3417,7 +3402,6 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
           prefs,
           profile,
           savedMatchCount,
-          isOffline: isOffline(),
           roomState: getRoomState(),
           connectingRoomCode,
           connectedPeerCount: roomNode?.getConnectedPeerCount() ?? 0,
@@ -3444,17 +3428,6 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
             }
           },
           onToggleRanked: (ranked: boolean) => {
-            if (ranked && isOffline()) {
-              showNotice('Kapışma için internet bağlantısı gerekir.');
-              const offlineCfg: RuleConfig = {
-                ...getActiveConfig(),
-                okey101: { ...getActiveConfig().okey101, ranked: false },
-              };
-              config = offlineCfg;
-              saveLastRuleConfig(config);
-              render();
-              return;
-            }
             const nextCfg: RuleConfig = {
               ...getActiveConfig(),
               okey101: { ...getActiveConfig().okey101, ranked },
@@ -3566,8 +3539,6 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     }
     window.removeEventListener('pagehide', handlePageHide);
-    window.removeEventListener('online', handleConnectivityChange);
-    window.removeEventListener('offline', handleConnectivityChange);
     window.removeEventListener('pointermove', handleGlobalPointerMove);
     window.removeEventListener('pointerup', handleGlobalPointerUp);
     window.removeEventListener('pointercancel', handleGlobalPointerCancel);
