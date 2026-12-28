@@ -538,7 +538,7 @@ export function renderLobbyView(params: RenderLobbyParams): HTMLDivElement {
   const profileBtn = document.createElement('button');
   profileBtn.type = 'button';
   profileBtn.className = 'btn btn--sm';
-  profileBtn.textContent = isCloudAccount ? 'Profil & Yedek' : 'Profil';
+  profileBtn.textContent = 'Profil';
   profileBtn.addEventListener('click', onOpenProfileModal);
   headRight?.appendChild(profileBtn);
   panel.appendChild(head);

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { BOT_CHARACTERS, createStandardRuleConfig } from '../src/config';
+import { sha256Hex } from '../src/core/hash';
 import { buildMatchRecord } from '../src/match/scoring';
 import { MatchParticipantInput, MatchRecord } from '../src/match/types';
 import {
@@ -583,8 +584,12 @@ describe('Cloudflare Worker + D1 — Hesap, Kayıt Parolası, Şifre Yönetimi v
     };
 
     const seats = [seat0, seat1, seat2, seat3] as const;
-    expect(formatRoomSeatDisplayName(seat0, seats)).toBe('Veli-3b2x');
-    expect(formatRoomSeatDisplayName(seat1, seats)).toBe('Veli-9a4f');
+    expect(formatRoomSeatDisplayName(seat0, seats)).toBe(
+      `Veli-${sha256Hex('3b2x-aaaa-1111').slice(0, 4)}`,
+    );
+    expect(formatRoomSeatDisplayName(seat1, seats)).toBe(
+      `Veli-${sha256Hex('9a4f-bbbb-2222').slice(0, 4)}`,
+    );
     expect(formatRoomSeatDisplayName(seat2, seats)).toBe('Sema');
 
     const baseRoom: RoomState = {

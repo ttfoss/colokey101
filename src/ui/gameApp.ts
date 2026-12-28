@@ -47,12 +47,10 @@ import {
   createDefaultMatchStore,
   createProviderMatchStore,
   ensurePlayerProfile,
-  exportFullBackupJson,
   formatProviderShortLabel,
   generateUuid,
   loadCloudSession,
   loadSavedProviderInput,
-  parseFullBackupJson,
   probeProvider,
   saveCloudSession,
   savePlayerProfile,
@@ -86,6 +84,7 @@ import { StageController, createFixedStage } from './stage';
 import { createInitialStatsModalState, renderStatsModal } from './statsModal';
 import { computeAutoFitTileSize } from './tableLayout';
 import { createTileElement } from './tileView';
+import { createYouTubePopupController } from './youtubePopup';
 
 const DICE_SVG = `
   <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
@@ -174,29 +173,31 @@ interface AmbiguousLayoffState {
   readonly tileId: number;
 }
 
-function downloadJsonFile(filename: string, json: string): void {
-  const blob = new Blob([json], { type: 'application/json' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  a.click();
-  URL.revokeObjectURL(url);
-}
-
 export function mountOkeyApp(mountTarget: HTMLElement): () => void {
   const stageCtrl: StageController = createFixedStage(mountTarget);
 
-  // Ayrılmış sahne katmanları: başkalarının hamleleri ıstaka DOM'unu ve sürükleme katmanını asla bozmaz
+  // Ayrılmış sahne katmanları: başkalarının hamleleri ıstaka DOM'unu, YouTube oynatıcısını ve sürüklemeyi asla bozmaz
   const tableLayer = document.createElement('div');
   tableLayer.className = 'stage-table-layer';
   const rackLayer = document.createElement('div');
   rackLayer.className = 'stage-rack-layer';
+  const mediaLayer = document.createElement('div');
+  mediaLayer.className = 'stage-media-layer';
   const overlayLayer = document.createElement('div');
   overlayLayer.className = 'stage-overlay-layer';
   const dragLayer = document.createElement('div');
   dragLayer.className = 'stage-drag-layer';
   let mountedScreenMode: 'none' | 'lobby' | 'game' = 'none';
+
+  const ytPopup = createYouTubePopupController({
+    layer: mediaLayer,
+    clientToStage: stageCtrl.clientToStage,
+    onStateChange: () => {
+      if (screen === 'game' && mountedScreenMode === 'game') {
+        renderTableLayer();
+      }
+    },
+  });
 
   const urlParams = new URLSearchParams(window.location.search);
   const quickStartParam = urlParams.get('start') === '1';
@@ -2458,6 +2459,19 @@ self.onmessage = (e) => {
 
     centerTiles.appendChild(deckBtn);
     centerTiles.appendChild(indicatorEl);
+
+    const ytBtn = document.createElement('button');
+    ytBtn.type = 'button';
+    ytBtn.className = `center-yt-btn${ytPopup.isOpen() || ytPopup.isPlaying() ? ' center-yt-btn--active' : ''}`;
+    ytBtn.setAttribute('aria-label', 'YouTube video veya müzik aç');
+    ytBtn.title = 'YouTube video / müzik penceresi';
+    ytBtn.textContent = '▶';
+    ytBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      ytPopup.toggle();
+    });
+    centerTiles.appendChild(ytBtn);
+
     center.appendChild(centerTiles);
 
     const reqPts = getRequiredMeldOpenPoints(m.hand, m.config);
@@ -3635,7 +3649,7 @@ self.onmessage = (e) => {
     const head = document.createElement('div');
     head.className = 'modal-card__head';
     head.innerHTML = `<h2 class="modal-card__title">${
-      cloudSession ? 'Profil ve Maç Yedeği' : 'P2P Profili'
+      cloudSession ? 'Profil' : 'P2P Profili'
     }</h2>`;
     const closeBtn = document.createElement('button');
     closeBtn.type = 'button';
@@ -3761,61 +3775,6 @@ self.onmessage = (e) => {
       acctActions.appendChild(switchProvBtn);
       acctActions.appendChild(logoutBtn);
       card.appendChild(acctActions);
-
-      // Bulut maç yedeği
-      const backupSection = document.createElement('div');
-      backupSection.className = 'settings-section';
-      backupSection.innerHTML = `<div class="settings-section__title">Maç Yedeği (JSON)</div>`;
-
-      const grid = document.createElement('div');
-      grid.className = 'profile-actions-grid';
-
-      const expBackupBtn = document.createElement('button');
-      expBackupBtn.type = 'button';
-      expBackupBtn.className = 'btn';
-      expBackupBtn.textContent = 'Yedek İndir (JSON)';
-      expBackupBtn.addEventListener('click', () => {
-        void matchStore.getAllMatchRecords().then((records) => {
-          downloadJsonFile(
-            'colokey101-yedek.json',
-            exportFullBackupJson(profile, records),
-          );
-          showNotice(`${records.length} maçlık JSON yedeği indirildi.`);
-        });
-      });
-
-      const backupFile = document.createElement('input');
-      backupFile.type = 'file';
-      backupFile.accept = '.json,application/json';
-      backupFile.style.display = 'none';
-      backupFile.addEventListener('change', () => {
-        const f = backupFile.files?.[0];
-        if (!f) return;
-        f.text()
-          .then(async (txt) => {
-            const parsed = parseFullBackupJson(txt);
-            const res = await matchStore.mergeMatchRecords(parsed.matches);
-            refreshMatchCount();
-            runCloudSync();
-            showNotice(
-              `İlerleme yüklendi: ${res.added} yeni maç eklendi (${res.skipped} atlandı).`,
-            );
-            render();
-          })
-          .catch(() => showNotice('Geçersiz yedek JSON dosyası.'));
-      });
-
-      const impBackupBtn = document.createElement('button');
-      impBackupBtn.type = 'button';
-      impBackupBtn.className = 'btn';
-      impBackupBtn.textContent = 'İlerleme Yükle (JSON)';
-      impBackupBtn.addEventListener('click', () => backupFile.click());
-
-      grid.appendChild(expBackupBtn);
-      grid.appendChild(impBackupBtn);
-      backupSection.appendChild(grid);
-      backupSection.appendChild(backupFile);
-      card.appendChild(backupSection);
     } else {
       const nameRow = document.createElement('div');
       nameRow.className = 'lobby-join-row';
@@ -4176,6 +4135,7 @@ self.onmessage = (e) => {
     if (screen === 'lobby' || !activeMatch) {
       stageCtrl.setLayoutMode('fluid-menu');
       cancelActiveDrag();
+      ytPopup.close();
       mountedScreenMode = 'lobby';
       stageCtrl.stage.innerHTML = '';
       stageCtrl.stage.appendChild(
@@ -4306,6 +4266,7 @@ self.onmessage = (e) => {
       stageCtrl.stage.innerHTML = '';
       stageCtrl.stage.appendChild(tableLayer);
       stageCtrl.stage.appendChild(rackLayer);
+      stageCtrl.stage.appendChild(mediaLayer);
       stageCtrl.stage.appendChild(overlayLayer);
       stageCtrl.stage.appendChild(dragLayer);
     }
@@ -4335,6 +4296,7 @@ self.onmessage = (e) => {
     }
     updateTabTitleForTurn(false);
     clearPauseCountdownTimer();
+    ytPopup.destroy();
     teardownRoom(false);
     cancelActiveDrag();
     if (typeof document.removeEventListener === 'function') {

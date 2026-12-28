@@ -2,6 +2,7 @@ import { chooseOkey101BotAction, extractOkey101BotView } from '../ai';
 import { BotCharacter, shuffleBotCharacters } from '../config/bots';
 import { RuleConfig, createStandardRuleConfig } from '../config/ruleConfig';
 import { Rng } from '../core/types';
+import { sha256Hex } from '../core/hash';
 import { buildMatchRecord } from '../match/scoring';
 import { MatchParticipantInput, MatchRecord, SEATS, SeatIndex } from '../match/types';
 import {
@@ -170,11 +171,8 @@ export function formatRoomSeatDisplayName(
       s.activeDisplayName.trim().toLocaleLowerCase('tr-TR') === norm,
   );
   if (duplicates.length <= 1) return baseName;
-  const shortId = seat.activePlayerId
-    .replace(/[^a-zA-Z0-9]/g, '')
-    .slice(0, 4)
-    .toLowerCase();
-  return shortId ? `${baseName}-${shortId}` : baseName;
+  const shortHash = sha256Hex(seat.activePlayerId).slice(0, 4);
+  return shortHash ? `${baseName}-${shortHash}` : baseName;
 }
 
 function createBotSeat(seat: SeatIndex, bot: BotCharacter): SeatSlotState {

@@ -17,6 +17,7 @@ import {
   scanRackPairsInOrder,
 } from '../src/ui/rackLogic';
 import { computeAutoFitTileSize } from '../src/ui/tableLayout';
+import { parseYouTubeEmbedUrl } from '../src/ui/youtubePopup';
 
 let nextTestTileId = 5000;
 function nt(color: TileColor, number: TileNumber, copy: 0 | 1 = 0): NumberTile {
@@ -394,5 +395,44 @@ describe('Istaka Soldan Sağa Per ve Çift Tarama ("Aç" Algılama)', () => {
       casePoints[4]!.id,
     ]);
     expect(meldsPoints[0]!.points).toBe(21);
+  });
+});
+
+describe('YouTube Gömülü Oynatıcı URL Çözümleme', () => {
+  it('watch, youtu.be, shorts, music ve 11 karakterlik video ID biçimlerini tanır, geçersizleri reddeder', () => {
+    expect(
+      parseYouTubeEmbedUrl('https://www.youtube.com/watch?v=dQw4w9WgXcQ'),
+    ).toEqual({
+      embedUrl: 'https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?autoplay=1&rel=0',
+      label: 'dQw4w9WgXcQ',
+    });
+
+    expect(parseYouTubeEmbedUrl('https://youtu.be/dQw4w9WgXcQ?t=42')).toEqual({
+      embedUrl: 'https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?autoplay=1&rel=0',
+      label: 'dQw4w9WgXcQ',
+    });
+
+    expect(
+      parseYouTubeEmbedUrl('https://music.youtube.com/watch?v=dQw4w9WgXcQ&list=PL12345'),
+    ).toEqual({
+      embedUrl:
+        'https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?autoplay=1&rel=0&list=PL12345',
+      label: 'dQw4w9WgXcQ',
+    });
+
+    expect(
+      parseYouTubeEmbedUrl('https://www.youtube.com/shorts/dQw4w9WgXcQ'),
+    ).toEqual({
+      embedUrl: 'https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?autoplay=1&rel=0',
+      label: 'dQw4w9WgXcQ',
+    });
+
+    expect(parseYouTubeEmbedUrl('dQw4w9WgXcQ')).toEqual({
+      embedUrl: 'https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?autoplay=1&rel=0',
+      label: 'dQw4w9WgXcQ',
+    });
+
+    expect(parseYouTubeEmbedUrl('https://example.com/watch?v=dQw4w9WgXcQ')).toBeNull();
+    expect(parseYouTubeEmbedUrl('gecersiz')).toBeNull();
   });
 });
