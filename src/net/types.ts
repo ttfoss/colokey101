@@ -150,6 +150,8 @@ export interface MediaBroadcastState {
   readonly playbackState: 'playing' | 'paused';
   readonly positionSec: number;
   readonly updatedAtMs: number;
+  /** Alıcı cihazın bu yayını teslim aldığı yerel zaman damgası (saat farkından etkilenmeyen senkron). */
+  readonly receivedAtMs?: number;
 }
 
 export interface RoomCommandResult {

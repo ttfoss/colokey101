@@ -36,7 +36,11 @@ import {
   PlayerProfile,
 } from '../src/storage';
 import { computeAutoFitTileSize } from '../src/ui/tableLayout';
-import { parseYouTubeEmbedUrl } from '../src/ui/youtubePopup';
+import {
+  computeYouTubeVirtualFrameLayout,
+  formatYouTubeQualityLabel,
+  parseYouTubeEmbedUrl,
+} from '../src/ui/youtubePopup';
 
 let nextTestTileId = 5000;
 function nt(color: TileColor, number: TileNumber, copy: 0 | 1 = 0): NumberTile {
@@ -749,5 +753,110 @@ describe('YouTube Gömülü Oynatıcı URL Çözümleme ve Canlı Senkron', () =
 
     node1.destroy();
     node2.destroy();
+  });
+
+  it('Canlı medya senkronu iki cihaz arasında 1 yıl saat farkı olsa bile receivedAtMs ile kaymasız çalışır', async () => {
+    const hub = new InMemoryMeshHub();
+    const p1: PlayerProfile = {
+      playerId: 'host-clock',
+      displayName: 'Host',
+      createdAt: '2026-12-28T00:00:00.000Z',
+      nameChosen: true,
+    };
+    const p2: PlayerProfile = {
+      playerId: 'guest-clock',
+      displayName: 'Guest',
+      createdAt: '2025-12-28T00:00:00.000Z',
+      nameChosen: true,
+    };
+
+    // Host cihazı 2026'da, misafir cihazı 2025'te (tam 1 yıl fark!)
+    let hostClock = Date.UTC(2026, 11, 28, 23, 0, 0);
+    let guestClock = Date.UTC(2025, 11, 28, 23, 0, 0);
+
+    const node1 = new RoomNode({
+      roomCode: 'CLK123',
+      profile: p1,
+      isCreator: true,
+      transport: hub.createTransport('CLK123', 0),
+      snapshotStore: new MemoryRoomSnapshotStore(),
+      matchStore: new MemoryMatchStore(),
+      now: () => hostClock,
+    });
+    const node2 = new RoomNode({
+      roomCode: 'CLK123',
+      profile: p2,
+      isCreator: false,
+      transport: hub.createTransport('CLK123', 1),
+      snapshotStore: new MemoryRoomSnapshotStore(),
+      matchStore: new MemoryMatchStore(),
+      now: () => guestClock,
+    });
+
+    await node1.start();
+    node1.publishMediaState({
+      videoId: 'dQw4w9WgXcQ',
+      listId: null,
+      playbackState: 'playing',
+      positionSec: 120,
+      updatedAtMs: hostClock,
+    });
+
+    // 10 saniye sonra misafir bağlanır -> host güncel 130. saniyeyi yollar, misafir kendi receivedAtMs'ini basar
+    hostClock += 10_000;
+    guestClock += 10_000;
+    await node2.start();
+    await new Promise((r) => setTimeout(r, 20));
+
+    const synced = node2.getMediaStates().get('host-clock');
+    expect(synced).toBeDefined();
+    expect(synced?.receivedAtMs).toBe(guestClock);
+    // 2.5 sn sonra misafir kendi saatiyle hesapladığında tam 132.5 sn bulur (1 yıl sapmaz!)
+    expect(computeEffectiveMediaPosition(synced!, guestClock + 2_500)).toBeCloseTo(
+      132.5,
+      2,
+    );
+
+    node1.destroy();
+    node2.destroy();
+  });
+
+  it('YouTube sanal çözünürlük ölçekleme ve küçültülmüş 144p modu doğru boyutları hesaplar', () => {
+    // 440x242 pencerede 1080p: 1920 sanal genişlik, fitW (~430.22) ölçeğiyle birebir sığar
+    const hd1080 = computeYouTubeVirtualFrameLayout({
+      bodyW: 440,
+      bodyH: 242,
+      quality: '1080p',
+      isMinimized: false,
+      isShorts: false,
+    });
+    expect(hd1080.width).toBe(1920);
+    expect(hd1080.width * hd1080.scale).toBeCloseTo(242 * (16 / 9), 1);
+
+    // 720p: 1280 sanal genişlik
+    const hd720 = computeYouTubeVirtualFrameLayout({
+      bodyW: 440,
+      bodyH: 242,
+      quality: '720p',
+      isMinimized: false,
+      isShorts: false,
+    });
+    expect(hd720.width).toBe(1280);
+    expect(hd720.scale).toBeLessThan(1);
+
+    // Küçültülmüş mod: 256x144 (YouTube ABR düşük bant genişliği / 144p)
+    const minLayout = computeYouTubeVirtualFrameLayout({
+      bodyW: 440,
+      bodyH: 242,
+      quality: '1080p',
+      isMinimized: true,
+      isShorts: false,
+    });
+    expect(minLayout).toEqual({ width: 256, height: 144, scale: 1 });
+
+    expect(formatYouTubeQualityLabel('hd1080')).toBe('1080p');
+    expect(formatYouTubeQualityLabel('hd720')).toBe('720p');
+    expect(formatYouTubeQualityLabel('tiny')).toBe('144p');
+    expect(formatYouTubeQualityLabel('unknown')).toBeNull();
   });
 });

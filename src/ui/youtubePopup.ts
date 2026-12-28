@@ -9,12 +9,144 @@ import {
 } from './theme';
 
 const LAST_YT_URL_KEY = 'colokey101_last_yt_url_v1';
+const LAST_YT_QUALITY_KEY = 'colokey101_yt_quality_v1';
 /**
  * YouTube gömülü oynatıcının üst (başlık/kanal) ve alt ("Diğer videolar",
  * bağlantı kopyala, YouTube logosu) katmanlarını 16:9 videoyu hiç kırpmadan
- * görünür pencere dışına itmek için dikey taşma payı (px).
+ * görünür pencere dışına itmek için dikey taşma payı (sanal iframe px).
  */
-const YT_OVERSCAN_PAD_Y = 180;
+const YT_OVERSCAN_PAD_Y = 200;
+
+export type YouTubeQualityPreset = 'auto' | '360p' | '480p' | '720p' | '1080p';
+
+interface QualityOptionDef {
+  readonly id: YouTubeQualityPreset;
+  readonly label: string;
+  readonly badge?: string;
+  readonly virtualWidth: number | null;
+  readonly ytHint: string;
+}
+
+const QUALITY_OPTIONS: readonly QualityOptionDef[] = [
+  { id: '1080p', label: '1080p', badge: 'HD', virtualWidth: 1920, ytHint: 'hd1080' },
+  { id: '720p', label: '720p', badge: 'HD', virtualWidth: 1280, ytHint: 'hd720' },
+  { id: '480p', label: '480p', virtualWidth: 854, ytHint: 'large' },
+  { id: '360p', label: '360p', virtualWidth: 640, ytHint: 'medium' },
+  { id: 'auto', label: 'Otomatik', virtualWidth: null, ytHint: 'default' },
+];
+
+const GEAR_ICON_SVG = `
+  <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <circle cx="12" cy="12" r="3" />
+    <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09c-.66 0-1.25.4-1.51 1z" />
+  </svg>
+`;
+
+export function formatYouTubeQualityLabel(raw?: string | null): string | null {
+  switch (raw) {
+    case 'tiny':
+      return '144p';
+    case 'small':
+      return '240p';
+    case 'medium':
+      return '360p';
+    case 'large':
+      return '480p';
+    case 'hd720':
+      return '720p';
+    case 'hd1080':
+      return '1080p';
+    case 'hd1440':
+      return '1440p';
+    case 'hd2160':
+    case 'highres':
+      return '4K';
+    default:
+      return null;
+  }
+}
+
+export interface ComputedPlayerFrameLayout {
+  readonly width: number;
+  readonly height: number;
+  readonly scale: number;
+}
+
+/**
+ * Seçilen çözünürlük moduna göre iframe'in sanal piksel boyutunu ve ölçek faktörünü hesaplar.
+ * Küçültülmüş (minimized) modda YouTube ABR'nin bant genişliğini ~144p'ye çekmesi için 256×144 döner.
+ */
+export function computeYouTubeVirtualFrameLayout(params: {
+  readonly bodyW: number;
+  readonly bodyH: number;
+  readonly quality: YouTubeQualityPreset;
+  readonly isMinimized: boolean;
+  readonly isShorts: boolean;
+}): ComputedPlayerFrameLayout {
+  const { bodyW, bodyH, quality, isMinimized, isShorts } = params;
+  if (isMinimized) {
+    return { width: 256, height: 144, scale: 1 };
+  }
+
+  const safeW = Math.max(100, bodyW);
+  const safeH = Math.max(80, bodyH);
+  const preset = QUALITY_OPTIONS.find((q) => q.id === quality);
+
+  if (isShorts) {
+    if (!preset?.virtualWidth) {
+      return { width: Math.round(safeW), height: Math.round(safeH), scale: 1 };
+    }
+    const targetH = Math.round((preset.virtualWidth * 9) / 16);
+    const scale = safeH / targetH;
+    return {
+      width: Math.round(safeW / scale),
+      height: targetH,
+      scale,
+    };
+  }
+
+  const fitW = Math.min(safeW, safeH * (16 / 9));
+  const virtualW = preset?.virtualWidth ?? fitW;
+  const scale = fitW / virtualW;
+  const visibleVirtualH = safeH / scale;
+  const virtualH = Math.round(visibleVirtualH + YT_OVERSCAN_PAD_Y * 2);
+
+  return {
+    width: Math.round(virtualW),
+    height: virtualH,
+    scale,
+  };
+}
+
+function loadSavedQualityPreset(): YouTubeQualityPreset {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      const raw = window.localStorage.getItem(LAST_YT_QUALITY_KEY);
+      if (
+        raw === 'auto' ||
+        raw === '360p' ||
+        raw === '480p' ||
+        raw === '720p' ||
+        raw === '1080p'
+      ) {
+        return raw;
+      }
+    }
+  } catch {
+    // Kısıtlı ortam
+  }
+  return 'auto';
+}
+
+function saveQualityPreset(val: YouTubeQualityPreset): void {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(LAST_YT_QUALITY_KEY, val);
+    }
+  } catch {
+    // Sessizce yoksay
+  }
+}
 
 export function isYouTubeShortsUrl(rawInput: string): boolean {
   return /\/shorts\/[A-Za-z0-9_-]{11}/i.test(rawInput.trim());
@@ -146,6 +278,8 @@ interface YTPlayerInstance {
   isMuted(): boolean;
   mute(): void;
   unMute(): void;
+  getPlaybackQuality?(): string;
+  setPlaybackQuality?(suggestedQuality: string): void;
   getVideoData?(): { video_id?: string };
   destroy(): void;
 }
@@ -319,6 +453,8 @@ export function createYouTubePopupController(opts: {
   let timeLabelEl: HTMLSpanElement | null = null;
   let muteBtnEl: HTMLButtonElement | null = null;
   let volInputEl: HTMLInputElement | null = null;
+  let qualityBtnEl: HTMLButtonElement | null = null;
+  let qualityMenuEl: HTMLDivElement | null = null;
   let followBadgeEl: HTMLDivElement | null = null;
   let osdEl: HTMLDivElement | null = null;
 
@@ -336,6 +472,9 @@ export function createYouTubePopupController(opts: {
   let isLinkBarOpen = true;
   let isOverlayVisible = false;
   let isMouseInsideBody = false;
+  let isQualityMenuOpen = false;
+  let qualityPreset: YouTubeQualityPreset = loadSavedQualityPreset();
+  let reportedQualityLabel: string | null = null;
   let currentVideoId: string | null = null;
   let currentListId: string | null = null;
   let currentIsShorts = false;
@@ -395,29 +534,108 @@ export function createYouTubePopupController(opts: {
   };
 
   const updatePlayerFrameLayout = (): void => {
-    if (!playerHostEl || isMinimized) return;
+    if (!playerHostEl) return;
     const bodyW = bodyEl?.clientWidth || Math.max(100, boxW - 4);
     const bodyH =
       bodyEl?.clientHeight ||
       Math.max(80, boxH - 38 - (isLinkBarOpen ? 44 : 0));
 
-    if (currentIsShorts) {
+    const layout = computeYouTubeVirtualFrameLayout({
+      bodyW,
+      bodyH,
+      quality: qualityPreset,
+      isMinimized,
+      isShorts: currentIsShorts,
+    });
+
+    if (isMinimized) {
       playerHostEl.style.left = '0px';
       playerHostEl.style.top = '0px';
-      playerHostEl.style.width = '100%';
-      playerHostEl.style.height = '100%';
+      playerHostEl.style.width = `${layout.width}px`;
+      playerHostEl.style.height = `${layout.height}px`;
+      playerHostEl.style.transformOrigin = 'top left';
+      playerHostEl.style.transform = 'none';
       return;
     }
 
-    // 16:9 videoyu görünür alana kırpmadan sığdır, iframe'i üst/alttan
-    // YT_OVERSCAN_PAD_Y kadar uzatıp YouTube'un kendi başlık/"Diğer videolar"/
-    // bağlantı kopyala/logo katmanlarını görünür pencere dışında bırak.
-    const fitW = Math.min(bodyW, bodyH * (16 / 9));
-    const left = Math.round((bodyW - fitW) / 2);
-    playerHostEl.style.left = `${left}px`;
-    playerHostEl.style.top = `${-YT_OVERSCAN_PAD_Y}px`;
-    playerHostEl.style.width = `${Math.round(fitW)}px`;
-    playerHostEl.style.height = `${Math.round(bodyH + YT_OVERSCAN_PAD_Y * 2)}px`;
+    playerHostEl.style.left = '50%';
+    playerHostEl.style.top = '50%';
+    playerHostEl.style.width = `${layout.width}px`;
+    playerHostEl.style.height = `${layout.height}px`;
+    playerHostEl.style.transformOrigin = 'center center';
+    playerHostEl.style.transform =
+      Math.abs(layout.scale - 1) < 0.001
+        ? 'translate(-50%, -50%)'
+        : `translate(-50%, -50%) scale(${layout.scale.toFixed(6)})`;
+  };
+
+  const renderQualityUi = (): void => {
+    if (qualityBtnEl) {
+      const shortText =
+        qualityPreset === 'auto'
+          ? reportedQualityLabel ?? 'Oto'
+          : qualityPreset;
+      qualityBtnEl.innerHTML = `${GEAR_ICON_SVG}<span class="yt-controls__quality-text">${shortText}</span>`;
+      qualityBtnEl.title =
+        qualityPreset === 'auto'
+          ? `Kalite: Otomatik${reportedQualityLabel ? ` (${reportedQualityLabel})` : ''}`
+          : `Kalite: ${qualityPreset}${reportedQualityLabel ? ` (Aktif: ${reportedQualityLabel})` : ''}`;
+    }
+
+    if (popupEl) {
+      popupEl.classList.toggle('yt-popup--quality-open', isQualityMenuOpen);
+    }
+
+    if (!qualityMenuEl) return;
+    qualityMenuEl.style.display = isQualityMenuOpen ? 'flex' : 'none';
+    if (!isQualityMenuOpen) return;
+
+    qualityMenuEl.innerHTML = '';
+
+    const header = document.createElement('div');
+    header.className = 'yt-quality-menu__head';
+    header.innerHTML = `<span>Kalite</span>${
+      reportedQualityLabel
+        ? `<span class="yt-quality-menu__live">${reportedQualityLabel}</span>`
+        : ''
+    }`;
+    qualityMenuEl.appendChild(header);
+
+    for (const opt of QUALITY_OPTIONS) {
+      const selected = qualityPreset === opt.id;
+      const item = document.createElement('button');
+      item.type = 'button';
+      item.className = `yt-quality-menu__item${selected ? ' is-selected' : ''}`;
+      const labelText =
+        opt.id === 'auto' && selected && reportedQualityLabel
+          ? `Otomatik (${reportedQualityLabel})`
+          : opt.label;
+      item.innerHTML = `
+        <span class="yt-quality-menu__check">${selected ? '✓' : ''}</span>
+        <span class="yt-quality-menu__label">${labelText}</span>
+        ${opt.badge ? `<span class="yt-quality-menu__hd">${opt.badge}</span>` : ''}
+      `;
+      item.addEventListener('click', (e) => {
+        e.stopPropagation();
+        qualityPreset = opt.id;
+        saveQualityPreset(opt.id);
+        isQualityMenuOpen = false;
+        updatePlayerFrameLayout();
+        try {
+          ytPlayer?.setPlaybackQuality?.(opt.ytHint);
+        } catch {
+          // YouTube API yeni sürümlerde bunu yoksayabilir; sanal iframe boyutu ABR'yi yönlendirir
+        }
+        renderQualityUi();
+        showOsd(
+          opt.id === 'auto' ? '⚙ Kalite: Otomatik' : `⚙ Kalite: ${opt.label}`,
+        );
+        if (currentPlaybackState === 'playing' && !isMouseInsideBody) {
+          setOverlayVisible(false);
+        }
+      });
+      qualityMenuEl.appendChild(item);
+    }
   };
 
   const syncPausedClass = (): void => {
@@ -450,11 +668,17 @@ export function createYouTubePopupController(opts: {
       visible &&
       currentPlaybackState === 'playing' &&
       !isUserSeeking &&
-      !isMouseInsideBody
+      !isMouseInsideBody &&
+      !isQualityMenuOpen
     ) {
       overlayHideTimer = window.setTimeout(() => {
         overlayHideTimer = null;
-        if (!isUserSeeking && !isMouseInsideBody && currentPlaybackState === 'playing') {
+        if (
+          !isUserSeeking &&
+          !isMouseInsideBody &&
+          !isQualityMenuOpen &&
+          currentPlaybackState === 'playing'
+        ) {
           isOverlayVisible = false;
           popupEl?.classList.remove('yt-popup--overlay');
         }
@@ -679,6 +903,13 @@ export function createYouTubePopupController(opts: {
           }
           if (muteBtnEl) {
             muteBtnEl.textContent = ytPlayer.isMuted() ? '🔇' : '🔊';
+          }
+          const nextQ = formatYouTubeQualityLabel(
+            ytPlayer.getPlaybackQuality?.() ?? null,
+          );
+          if (nextQ !== reportedQualityLabel) {
+            reportedQualityLabel = nextQ;
+            renderQualityUi();
           }
         } catch {
           // Sessizce yoksay
@@ -1136,6 +1367,10 @@ export function createYouTubePopupController(opts: {
     minBtn.textContent = '−';
     minBtn.addEventListener('click', () => {
       isMinimized = !isMinimized;
+      if (isMinimized && isQualityMenuOpen) {
+        isQualityMenuOpen = false;
+        renderQualityUi();
+      }
       minBtn.textContent = isMinimized ? '▢' : '−';
       applyGeometry();
     });
@@ -1196,7 +1431,11 @@ export function createYouTubePopupController(opts: {
     body.addEventListener('pointerleave', (e) => {
       if (e.pointerType === 'mouse') {
         isMouseInsideBody = false;
-        if (currentPlaybackState === 'playing' && !isUserSeeking) {
+        if (
+          currentPlaybackState === 'playing' &&
+          !isUserSeeking &&
+          !isQualityMenuOpen
+        ) {
           setOverlayVisible(false);
         }
       }
@@ -1237,6 +1476,11 @@ export function createYouTubePopupController(opts: {
     clickShield.style.display = 'none';
     clickShield.addEventListener('click', (e) => {
       el.focus({ preventScroll: true });
+      if (isQualityMenuOpen) {
+        isQualityMenuOpen = false;
+        renderQualityUi();
+        return;
+      }
       const rect = clickShield.getBoundingClientRect();
       const relX =
         rect.width > 0 ? (e.clientX - rect.left) / rect.width : 0.5;
@@ -1403,13 +1647,37 @@ export function createYouTubePopupController(opts: {
     });
     volInputEl = volInput;
 
+    const qualityMenu = document.createElement('div');
+    qualityMenu.className = 'yt-quality-menu';
+    qualityMenu.style.display = 'none';
+    qualityMenu.addEventListener('click', (e) => e.stopPropagation());
+    qualityMenu.addEventListener('pointerdown', (e) => e.stopPropagation());
+    body.appendChild(qualityMenu);
+    qualityMenuEl = qualityMenu;
+
+    const qualityBtn = document.createElement('button');
+    qualityBtn.type = 'button';
+    qualityBtn.className = 'yt-controls__btn yt-controls__quality-btn';
+    qualityBtn.setAttribute('aria-label', 'Video kalitesi');
+    qualityBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      isQualityMenuOpen = !isQualityMenuOpen;
+      if (isQualityMenuOpen) {
+        setOverlayVisible(true);
+      }
+      renderQualityUi();
+    });
+    qualityBtnEl = qualityBtn;
+
     controlsBar.appendChild(playPauseBtn);
     controlsBar.appendChild(seekInput);
     controlsBar.appendChild(timeLabel);
     controlsBar.appendChild(muteBtn);
     controlsBar.appendChild(volInput);
+    controlsBar.appendChild(qualityBtn);
     body.appendChild(controlsBar);
     controlsBarEl = controlsBar;
+    renderQualityUi();
 
     inner.appendChild(body);
 
@@ -1615,6 +1883,8 @@ export function createYouTubePopupController(opts: {
     isPopupOpen = false;
     isMinimized = false;
     isLinkBarOpen = true;
+    isQualityMenuOpen = false;
+    reportedQualityLabel = null;
     currentVideoId = null;
     currentListId = null;
     followingHostId = null;
@@ -1660,6 +1930,8 @@ export function createYouTubePopupController(opts: {
       timeLabelEl = null;
       muteBtnEl = null;
       volInputEl = null;
+      qualityBtnEl = null;
+      qualityMenuEl = null;
       followBadgeEl = null;
       osdEl = null;
     }

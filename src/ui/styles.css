@@ -2002,6 +2002,7 @@ body {
 
 .yt-popup--overlay .yt-controls,
 .yt-popup--paused .yt-controls,
+.yt-popup--quality-open .yt-controls,
 .yt-controls:focus-within {
   opacity: 1;
   pointer-events: auto;
@@ -2047,12 +2048,108 @@ body {
 }
 
 .yt-controls__vol {
-  width: 52px;
+  width: 44px;
   height: 4px;
   accent-color: #f2b84b;
   cursor: pointer;
   flex: 0 0 auto;
   touch-action: pan-x;
+}
+
+.yt-controls__quality-btn {
+  width: auto;
+  height: 22px;
+  padding: 0 5px;
+  gap: 3px;
+  font-size: 10.5px;
+  font-weight: 800;
+  color: #f4ecdc;
+}
+
+.yt-controls__quality-text {
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.yt-quality-menu {
+  position: absolute;
+  right: 8px;
+  bottom: 36px;
+  z-index: 7;
+  min-width: 152px;
+  padding: 5px;
+  border-radius: 9px;
+  background: rgba(15, 24, 33, 0.96);
+  border: 1px solid rgba(244, 236, 220, 0.36);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.yt-quality-menu__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 8px 6px;
+  margin-bottom: 2px;
+  border-bottom: 1px solid rgba(244, 236, 220, 0.14);
+  font-size: 11px;
+  font-weight: 800;
+  color: #cbd5df;
+}
+
+.yt-quality-menu__live {
+  color: #f2b84b;
+  font-size: 10.5px;
+}
+
+.yt-quality-menu__item {
+  width: 100%;
+  height: 28px;
+  padding: 0 8px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: #f4ecdc;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  text-align: left;
+}
+
+.yt-quality-menu__item:hover {
+  background: rgba(244, 236, 220, 0.14);
+}
+
+.yt-quality-menu__item.is-selected {
+  color: #ffffff;
+  font-weight: 800;
+}
+
+.yt-quality-menu__check {
+  width: 13px;
+  flex: 0 0 13px;
+  font-size: 12px;
+  color: #f2b84b;
+  text-align: center;
+}
+
+.yt-quality-menu__label {
+  flex: 1 1 auto;
+}
+
+.yt-quality-menu__hd {
+  font-size: 9px;
+  font-weight: 900;
+  letter-spacing: 0.3px;
+  padding: 1px 4px;
+  border-radius: 3px;
+  background: rgba(242, 184, 75, 0.22);
+  color: #f2b84b;
 }
 
 .yt-popup__resize {

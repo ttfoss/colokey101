@@ -178,13 +178,19 @@ export function formatRoomSeatDisplayName(
 
 /**
  * Canlı senkron medya yayınında geçen süreyi hesaba katarak o anki hedef saniyeyi döndürür.
+ * Alıcı tarafın `receivedAtMs` yerel zaman damgası varsa onu kullanarak iki cihaz arasındaki
+ * sistem saati farklarından tamamen bağımsız çalışır.
  */
 export function computeEffectiveMediaPosition(
   state: MediaBroadcastState,
   nowMs: number,
 ): number {
   if (state.playbackState === 'playing') {
-    const elapsedSec = Math.max(0, (nowMs - state.updatedAtMs) / 1000);
+    const refTimeMs =
+      typeof state.receivedAtMs === 'number' && Number.isFinite(state.receivedAtMs)
+        ? state.receivedAtMs
+        : state.updatedAtMs;
+    const elapsedSec = Math.max(0, (nowMs - refTimeMs) / 1000);
     return Math.max(0, state.positionSec + elapsedSec);
   }
   return Math.max(0, state.positionSec);
@@ -311,6 +317,7 @@ export class RoomNode {
   private readonly mediaListeners = new Set<() => void>();
   private readonly peerMediaStates = new Map<string, MediaBroadcastState>();
   private myMediaState: MediaBroadcastState | null = null;
+  private myMediaPublishedAtMs: number | null = null;
   private transportStatus: TransportStatus = 'idle';
   private transportDetail: string | undefined = undefined;
 
@@ -453,9 +460,14 @@ export class RoomNode {
     };
     if (state.videoId || state.listId) {
       this.myMediaState = state;
-      this.peerMediaStates.set(state.hostPlayerId, state);
+      this.myMediaPublishedAtMs = this.now();
+      this.peerMediaStates.set(state.hostPlayerId, {
+        ...state,
+        receivedAtMs: this.myMediaPublishedAtMs,
+      });
     } else {
       this.myMediaState = null;
+      this.myMediaPublishedAtMs = null;
       this.peerMediaStates.delete(state.hostPlayerId);
     }
     this.transport.broadcast({ type: 'media_sync', state });
@@ -753,9 +765,22 @@ export class RoomNode {
       void this.matchSync.onPeerConnected(remotePeerId);
     }
     if (this.myMediaState && (this.myMediaState.videoId || this.myMediaState.listId)) {
+      const nowMs = this.now();
+      const elapsedMs =
+        this.myMediaPublishedAtMs !== null
+          ? Math.max(0, nowMs - this.myMediaPublishedAtMs)
+          : 0;
+      const freshPosition =
+        this.myMediaState.playbackState === 'playing' && elapsedMs >= 500
+          ? this.myMediaState.positionSec + elapsedMs / 1000
+          : this.myMediaState.positionSec;
       this.transport.send(remotePeerId, {
         type: 'media_sync',
-        state: this.myMediaState,
+        state: {
+          ...this.myMediaState,
+          positionSec: freshPosition,
+          updatedAtMs: nowMs,
+        },
       });
     }
     this.emitChange();
@@ -873,7 +898,10 @@ export class RoomNode {
       const s = msg.state;
       if (s && typeof s.hostPlayerId === 'string') {
         if (s.videoId || s.listId) {
-          this.peerMediaStates.set(s.hostPlayerId, s);
+          this.peerMediaStates.set(s.hostPlayerId, {
+            ...s,
+            receivedAtMs: this.now(),
+          });
         } else {
           this.peerMediaStates.delete(s.hostPlayerId);
         }
