@@ -9,6 +9,16 @@ import {
 } from './theme';
 
 const LAST_YT_URL_KEY = 'colokey101_last_yt_url_v1';
+/**
+ * YouTube gömülü oynatıcının üst (başlık/kanal) ve alt ("Diğer videolar",
+ * bağlantı kopyala, YouTube logosu) katmanlarını 16:9 videoyu hiç kırpmadan
+ * görünür pencere dışına itmek için dikey taşma payı (px).
+ */
+const YT_OVERSCAN_PAD_Y = 180;
+
+export function isYouTubeShortsUrl(rawInput: string): boolean {
+  return /\/shorts\/[A-Za-z0-9_-]{11}/i.test(rawInput.trim());
+}
 
 export interface YouTubeTableHudSnapshot {
   readonly deckCount: number;
@@ -289,7 +299,9 @@ export function createYouTubePopupController(opts: {
   } = opts;
 
   let popupEl: HTMLDivElement | null = null;
+  let bodyEl: HTMLDivElement | null = null;
   let playerHostEl: HTMLDivElement | null = null;
+  let clickShieldEl: HTMLDivElement | null = null;
   let fallbackIframeEl: HTMLIFrameElement | null = null;
   let placeholderEl: HTMLDivElement | null = null;
   let barEl: HTMLFormElement | null = null;
@@ -321,6 +333,7 @@ export function createYouTubePopupController(opts: {
   let isLinkBarOpen = true;
   let currentVideoId: string | null = null;
   let currentListId: string | null = null;
+  let currentIsShorts = false;
   let currentPlaybackState: 'playing' | 'paused' = 'paused';
   let followingHostId: string | null = null;
   let followingHostName: string | null = null;
@@ -369,6 +382,41 @@ export function createYouTubePopupController(opts: {
     boxY = Math.max(8, Math.min(UI_THEME.stageHeight - 44, Math.round(boxY)));
   };
 
+  const updatePlayerFrameLayout = (): void => {
+    if (!playerHostEl || isMinimized) return;
+    const bodyW = bodyEl?.clientWidth || Math.max(100, boxW - 4);
+    const bodyH =
+      bodyEl?.clientHeight ||
+      Math.max(80, boxH - 38 - (isLinkBarOpen ? 44 : 0));
+
+    if (currentIsShorts) {
+      playerHostEl.style.left = '0px';
+      playerHostEl.style.top = '0px';
+      playerHostEl.style.width = '100%';
+      playerHostEl.style.height = '100%';
+      return;
+    }
+
+    // 16:9 videoyu görünür alana kırpmadan sığdır, iframe'i üst/alttan
+    // YT_OVERSCAN_PAD_Y kadar uzatıp YouTube'un kendi başlık/"Diğer videolar"/
+    // bağlantı kopyala/logo katmanlarını görünür pencere dışında bırak.
+    const fitW = Math.min(bodyW, bodyH * (16 / 9));
+    const left = Math.round((bodyW - fitW) / 2);
+    playerHostEl.style.left = `${left}px`;
+    playerHostEl.style.top = `${-YT_OVERSCAN_PAD_Y}px`;
+    playerHostEl.style.width = `${Math.round(fitW)}px`;
+    playerHostEl.style.height = `${Math.round(bodyH + YT_OVERSCAN_PAD_Y * 2)}px`;
+  };
+
+  const syncPausedClass = (): void => {
+    if (!popupEl) return;
+    popupEl.classList.toggle(
+      'yt-popup--paused',
+      currentPlaybackState === 'paused' &&
+        (currentVideoId !== null || currentListId !== null),
+    );
+  };
+
   const applyGeometry = (): void => {
     if (!popupEl) return;
     clampGeometry();
@@ -377,6 +425,7 @@ export function createYouTubePopupController(opts: {
     popupEl.style.width = `${boxW}px`;
     popupEl.style.height = isMinimized ? '38px' : `${boxH}px`;
     popupEl.classList.toggle('yt-popup--minimized', isMinimized);
+    updatePlayerFrameLayout();
   };
 
   const syncLinkBarVisibility = (): void => {
@@ -385,6 +434,10 @@ export function createYouTubePopupController(opts: {
     }
     if (linkBtnEl) {
       linkBtnEl.classList.toggle('yt-popup__icon-btn--active', isLinkBarOpen);
+    }
+    updatePlayerFrameLayout();
+    if (typeof window !== 'undefined' && window.requestAnimationFrame) {
+      window.requestAnimationFrame(updatePlayerFrameLayout);
     }
   };
 
@@ -556,13 +609,18 @@ export function createYouTubePopupController(opts: {
     readonly listId: string | null;
     readonly startSec: number;
     readonly autoplay: boolean;
+    readonly isShorts?: boolean;
   }): void => {
     currentVideoId = params.videoId;
     currentListId = params.listId;
+    currentIsShorts = Boolean(params.isShorts);
     currentPlaybackState = params.autoplay ? 'playing' : 'paused';
+    syncPausedClass();
 
     if (placeholderEl) placeholderEl.style.display = 'none';
     if (controlsBarEl) controlsBarEl.style.display = 'flex';
+    if (clickShieldEl) clickShieldEl.style.display = 'block';
+    updatePlayerFrameLayout();
 
     if (ytPlayer && ytPlayerReady) {
       pendingLoad = params;
@@ -578,6 +636,8 @@ export function createYouTubePopupController(opts: {
 
       if (!YT || typeof YT.Player !== 'function') {
         // Fallback: düz gömülü iframe
+        if (clickShieldEl) clickShieldEl.style.display = 'none';
+        if (controlsBarEl) controlsBarEl.style.display = 'none';
         if (fallbackIframeEl && params.videoId) {
           const startQ =
             params.startSec > 1 ? `&start=${Math.floor(params.startSec)}` : '';
@@ -596,7 +656,9 @@ export function createYouTubePopupController(opts: {
       const mountNode = document.createElement('div');
       playerHostEl.appendChild(mountNode);
       playerHostEl.style.display = 'block';
+      if (clickShieldEl) clickShieldEl.style.display = 'block';
       if (fallbackIframeEl) fallbackIframeEl.style.display = 'none';
+      updatePlayerFrameLayout();
 
       const initialReq = pendingLoad ?? params;
       pendingLoad = null;
@@ -627,6 +689,7 @@ export function createYouTubePopupController(opts: {
         events: {
           onReady: (e) => {
             ytPlayerReady = true;
+            updatePlayerFrameLayout();
             if (volInputEl) {
               try {
                 volInputEl.value = String(Math.round(e.target.getVolume()));
@@ -651,6 +714,7 @@ export function createYouTubePopupController(opts: {
           onStateChange: (e) => {
             if (e.data === YT_STATE_PLAYING) {
               currentPlaybackState = 'playing';
+              syncPausedClass();
               if (playPauseBtnEl) playPauseBtnEl.textContent = '❚❚';
               if (
                 followingHostId === null &&
@@ -658,8 +722,9 @@ export function createYouTubePopupController(opts: {
               ) {
                 emitHostBroadcast(false);
               }
-            } else if (e.data === YT_STATE_PAUSED) {
+            } else if (e.data === YT_STATE_PAUSED || e.data === 0) {
               currentPlaybackState = 'paused';
+              syncPausedClass();
               if (playPauseBtnEl) playPauseBtnEl.textContent = '▶';
               if (
                 followingHostId === null &&
@@ -881,6 +946,7 @@ export function createYouTubePopupController(opts: {
     // Video gövdesi
     const body = document.createElement('div');
     body.className = 'yt-popup__body';
+    bodyEl = body;
 
     const placeholder = document.createElement('div');
     placeholder.className = 'yt-popup__placeholder';
@@ -908,6 +974,45 @@ export function createYouTubePopupController(opts: {
     body.appendChild(fallbackFrame);
     fallbackIframeEl = fallbackFrame;
 
+    const togglePlayPause = (): void => {
+      if (!ytPlayer || !ytPlayerReady) return;
+      // Arkadaşı takip ederken duraklat/oynat basılırsa bağımsız kontrole geçer
+      if (followingHostId !== null) {
+        followingHostId = null;
+        followingHostName = null;
+        updateFollowBadge();
+        onStateChange?.();
+      }
+      try {
+        const st = ytPlayer.getPlayerState();
+        if (st === YT_STATE_PLAYING) {
+          ytPlayer.pauseVideo();
+          currentPlaybackState = 'paused';
+          if (playPauseBtnEl) playPauseBtnEl.textContent = '▶';
+        } else {
+          ytPlayer.playVideo();
+          currentPlaybackState = 'playing';
+          if (playPauseBtnEl) playPauseBtnEl.textContent = '❚❚';
+        }
+        syncPausedClass();
+        emitHostBroadcast(false);
+      } catch {
+        // Yoksay
+      }
+    };
+
+    // Şeffaf tıklama/üzerine gelme kalkanı: fare YouTube iframe'ini uyandırmaz,
+    // videonun herhangi bir yerine tıklamak temizce oynat/duraklat yapar.
+    const clickShield = document.createElement('div');
+    clickShield.className = 'yt-click-shield';
+    clickShield.style.display = 'none';
+    clickShield.title = 'Oynat / Duraklat';
+    clickShield.addEventListener('click', () => {
+      togglePlayPause();
+    });
+    body.appendChild(clickShield);
+    clickShieldEl = clickShield;
+
     // Senkron takip etiketi (üst sol köşe, yalnızca arkadaş takip edilirken görünür)
     const fBadge = document.createElement('div');
     fBadge.className = 'yt-follow-badge';
@@ -926,29 +1031,7 @@ export function createYouTubePopupController(opts: {
     playPauseBtn.textContent = '❚❚';
     playPauseBtn.title = 'Oynat / Duraklat';
     playPauseBtn.addEventListener('click', () => {
-      if (!ytPlayer || !ytPlayerReady) return;
-      // Arkadaşı takip ederken duraklat/oynat basılırsa bağımsız kontrole geçer
-      if (followingHostId !== null) {
-        followingHostId = null;
-        followingHostName = null;
-        updateFollowBadge();
-        onStateChange?.();
-      }
-      try {
-        const st = ytPlayer.getPlayerState();
-        if (st === YT_STATE_PLAYING) {
-          ytPlayer.pauseVideo();
-          currentPlaybackState = 'paused';
-          playPauseBtn.textContent = '▶';
-        } else {
-          ytPlayer.playVideo();
-          currentPlaybackState = 'playing';
-          playPauseBtn.textContent = '❚❚';
-        }
-        emitHostBroadcast(false);
-      } catch {
-        // Yoksay
-      }
+      togglePlayPause();
     });
     playPauseBtnEl = playPauseBtn;
 
@@ -1095,6 +1178,7 @@ export function createYouTubePopupController(opts: {
         listId: parsed.listId,
         startSec: 0,
         autoplay: true,
+        isShorts: isYouTubeShortsUrl(raw),
       });
       emitHostBroadcast(false);
       onStateChange?.();
@@ -1259,7 +1343,9 @@ export function createYouTubePopupController(opts: {
     if (popupEl) {
       popupEl.remove();
       popupEl = null;
+      bodyEl = null;
       playerHostEl = null;
+      clickShieldEl = null;
       fallbackIframeEl = null;
       placeholderEl = null;
       barEl = null;
