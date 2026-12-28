@@ -349,6 +349,9 @@ export function createYouTubePopupController(opts: {
   let hostHeartbeatTimer: number | null = null;
   let overlayHideTimer: number | null = null;
   let osdHideTimer: number | null = null;
+  let singleTapTimer: number | null = null;
+  let lastTapInfo: { atMs: number; zone: 'left' | 'center' | 'right' } | null =
+    null;
   let latestHud: YouTubeTableHudSnapshot | null = null;
 
   // Masa ortasında doğal konum (alt ıstakayı ve 4 köşeyi kapatmaz)
@@ -712,6 +715,10 @@ export function createYouTubePopupController(opts: {
     if (osdHideTimer !== null) {
       window.clearTimeout(osdHideTimer);
       osdHideTimer = null;
+    }
+    if (singleTapTimer !== null) {
+      window.clearTimeout(singleTapTimer);
+      singleTapTimer = null;
     }
   };
 
@@ -1211,18 +1218,58 @@ export function createYouTubePopupController(opts: {
     body.appendChild(fallbackFrame);
     fallbackIframeEl = fallbackFrame;
 
-    // Şeffaf tıklama/dokunma kalkanı: videoya tıklamak doğrudan durdurmaz,
-    // önce ortadaki Play/Pause + alt kontrol katmanını açar veya kapatır.
+    // Şeffaf tıklama/dokunma kalkanı:
+    // - Tek tıklama: videoyu durdurmaz, yalnızca ortadaki Play/Pause + alt çubuğu açar/kapatır.
+    // - Sola çift tıklama: -5 sn geri sar, sağa çift tıklama: +5 sn ileri sar.
     const clickShield = document.createElement('div');
     clickShield.className = 'yt-click-shield';
     clickShield.style.display = 'none';
-    clickShield.addEventListener('click', () => {
+    clickShield.addEventListener('click', (e) => {
       el.focus({ preventScroll: true });
-      if (currentPlaybackState === 'paused') {
-        setOverlayVisible(true);
-      } else {
-        setOverlayVisible(!isOverlayVisible);
+      const rect = clickShield.getBoundingClientRect();
+      const relX =
+        rect.width > 0 ? (e.clientX - rect.left) / rect.width : 0.5;
+      const zone: 'left' | 'center' | 'right' =
+        relX < 0.35 ? 'left' : relX > 0.65 ? 'right' : 'center';
+      const now = Date.now();
+
+      if (
+        lastTapInfo &&
+        now - lastTapInfo.atMs < 300 &&
+        lastTapInfo.zone === zone &&
+        (zone === 'left' || zone === 'right')
+      ) {
+        if (singleTapTimer !== null) {
+          window.clearTimeout(singleTapTimer);
+          singleTapTimer = null;
+        }
+        lastTapInfo = { atMs: now, zone };
+        seekBy(zone === 'left' ? -5 : 5);
+        return;
       }
+
+      lastTapInfo = { atMs: now, zone };
+
+      if (zone === 'center') {
+        if (currentPlaybackState === 'paused') {
+          setOverlayVisible(true);
+        } else {
+          setOverlayVisible(!isOverlayVisible);
+        }
+        return;
+      }
+
+      if (singleTapTimer !== null) {
+        window.clearTimeout(singleTapTimer);
+      }
+      singleTapTimer = window.setTimeout(() => {
+        singleTapTimer = null;
+        if (currentPlaybackState === 'paused') {
+          setOverlayVisible(true);
+        } else {
+          setOverlayVisible(!isOverlayVisible);
+        }
+      }, 240);
     });
     body.appendChild(clickShield);
     clickShieldEl = clickShield;
@@ -1233,22 +1280,10 @@ export function createYouTubePopupController(opts: {
     body.appendChild(osd);
     osdEl = osd;
 
-    // Orta kontrol katmanı: ↺5  |  ❚❚/▶  |  5↻
+    // Tek sade orta Play/Pause düğmesi (duraklatılınca YouTube'un gri simgesini tam örter)
     const centerControls = document.createElement('div');
     centerControls.className = 'yt-center-controls';
     centerControls.style.display = 'none';
-
-    const back5Btn = document.createElement('button');
-    back5Btn.type = 'button';
-    back5Btn.className = 'yt-center-btn yt-center-btn--skip';
-    back5Btn.textContent = '↺ 5';
-    back5Btn.title = '5 saniye geri sar (←)';
-    back5Btn.setAttribute('aria-label', '5 saniye geri sar');
-    back5Btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      el.focus({ preventScroll: true });
-      seekBy(-5);
-    });
 
     const centerPlayBtn = document.createElement('button');
     centerPlayBtn.type = 'button';
@@ -1263,21 +1298,7 @@ export function createYouTubePopupController(opts: {
     });
     centerPlayBtnEl = centerPlayBtn;
 
-    const fwd5Btn = document.createElement('button');
-    fwd5Btn.type = 'button';
-    fwd5Btn.className = 'yt-center-btn yt-center-btn--skip';
-    fwd5Btn.textContent = '5 ↻';
-    fwd5Btn.title = '5 saniye ileri sar (→)';
-    fwd5Btn.setAttribute('aria-label', '5 saniye ileri sar');
-    fwd5Btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      el.focus({ preventScroll: true });
-      seekBy(5);
-    });
-
-    centerControls.appendChild(back5Btn);
     centerControls.appendChild(centerPlayBtn);
-    centerControls.appendChild(fwd5Btn);
     body.appendChild(centerControls);
     centerControlsEl = centerControls;
 
