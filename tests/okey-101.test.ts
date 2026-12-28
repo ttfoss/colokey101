@@ -21,6 +21,7 @@ import {
   buildOkey101HandBreakdown,
   calculateHandTilesScore,
   calculateOkey101HandScores,
+  canFinishEldenAfterOpening,
   createOkey101Match,
   getRequiredMeldOpenPoints,
   getRequiredPairOpenCount,
@@ -2546,6 +2547,57 @@ describe('101 Okey — Yeni Kurallar (Çift İşleme, Okey Çaldırma, Özelleş
       expect(bdOkey.bySeat[3].totalHandScore).toBe(30);
       expect(bdOkey.bySeat[3].lines).toHaveLength(1);
       expect(bdOkey.bySeat[3].lines[0]!.amount).toBe('15 × 2 = +30');
+    });
+
+    it('canFinishEldenAfterOpening: masada rakip peri olsa bile elden bitiş imkânsızsa false, işleyerek 1 taşa inilebiliyorsa true döner', () => {
+      const oppRun = makeTableMeld(1, 0, [
+        nt('blue', 4),
+        nt('blue', 5),
+        nt('blue', 6),
+      ]);
+      const ownSmall = [nt('red', 1), nt('red', 2), nt('red', 3)]; // 6 puan (<101)
+
+      // 1) Rakip açmış olsa bile elde işlenemeyen taşlar kalıyorsa -> elden bitiş İMKÂNSIZ (false)
+      const stateImpossible = setupCustomState({
+        currentSeat: 1,
+        openStatus: ['melds', 'none', 'none', 'none'],
+        tableMelds: [oppRun],
+        hands: [
+          [nt('black', 1)],
+          [...ownSmall, nt('yellow', 8), nt('yellow', 11), nt('black', 9)],
+          [nt('black', 2)],
+          [nt('black', 3)],
+        ],
+      });
+      const open1 = applyOkey101Action(stateImpossible, {
+        type: 'open_melds',
+        seat: 1,
+        melds: [ownSmall.map((t) => t.id)],
+      });
+      expect(open1.ok).toBe(true);
+      expect(open1.state.hand.openingMeetsThreshold).toBe(false);
+      expect(canFinishEldenAfterOpening(open1.state, 1)).toBe(false);
+
+      // 2) Kalan taşlar masadaki pere işlenip elde tek atılacak taş kalıyorsa -> elden bitiş MÜMKÜN (true)
+      const statePossible = setupCustomState({
+        currentSeat: 1,
+        openStatus: ['melds', 'none', 'none', 'none'],
+        tableMelds: [oppRun],
+        hands: [
+          [nt('black', 1)],
+          [...ownSmall, nt('blue', 7), nt('blue', 8), nt('black', 9)],
+          [nt('black', 2)],
+          [nt('black', 3)],
+        ],
+      });
+      const open2 = applyOkey101Action(statePossible, {
+        type: 'open_melds',
+        seat: 1,
+        melds: [ownSmall.map((t) => t.id)],
+      });
+      expect(open2.ok).toBe(true);
+      expect(open2.state.hand.openingMeetsThreshold).toBe(false);
+      expect(canFinishEldenAfterOpening(open2.state, 1)).toBe(true);
     });
   });
 });

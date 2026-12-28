@@ -21,6 +21,7 @@ import {
   TablePair,
   applyOkey101Action,
   buildOkey101HandBreakdown,
+  canFinishEldenAfterOpening,
   createOkey101Match,
   getRequiredMeldOpenPoints,
   getRequiredPairOpenCount,
@@ -74,7 +75,7 @@ import {
   saveLastRuleConfig,
   saveUiPreferences,
 } from './settingsStore';
-import { playTurnChime } from './sound';
+import { playTurnChime, unlockTurnAudio } from './sound';
 import { StageController, createFixedStage } from './stage';
 import { createInitialStatsModalState, renderStatsModal } from './statsModal';
 import { computeAutoFitTileSize } from './tableLayout';
@@ -322,11 +323,45 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
   let uncheckedOpenIds = new Set<string>();
   let ambiguousLayoff: AmbiguousLayoffState | null = null;
 
-  // Bildirim & Solo Bot zamanlayıcı
+  // Bildirim & Solo Bot zamanlayıcı (arka plan sekmesinde tarayıcı kısma/duraklatmasına karşı Web Worker zamanlayıcısı)
   let noticeMessage: string | null = null;
   let noticeTimer: number | null = null;
   let botTimer: number | null = null;
+  let botWorkerTimerId: number | null = null;
+  let nextWorkerTimerSeq = 1;
   let lastNotifiedTurnKey = '';
+
+  let bgTimerWorker: Worker | null = null;
+  let bgTimerWorkerUrl: string | null = null;
+  const bgTimerCallbacks = new Map<number, () => void>();
+  try {
+    if (typeof Worker === 'function' && typeof Blob === 'function' && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+      const code = `const timers = new Map();
+self.onmessage = (e) => {
+  const { cmd, id, ms } = e.data;
+  if (cmd === 'set') {
+    const t = setTimeout(() => { timers.delete(id); self.postMessage(id); }, ms);
+    timers.set(id, t);
+  } else if (cmd === 'clear') {
+    const t = timers.get(id);
+    if (t !== undefined) { clearTimeout(t); timers.delete(id); }
+  }
+};`;
+      bgTimerWorkerUrl = URL.createObjectURL(
+        new Blob([code], { type: 'application/javascript' }),
+      );
+      bgTimerWorker = new Worker(bgTimerWorkerUrl);
+      bgTimerWorker.onmessage = (ev: MessageEvent<number>) => {
+        const cb = bgTimerCallbacks.get(ev.data);
+        if (cb) {
+          bgTimerCallbacks.delete(ev.data);
+          cb();
+        }
+      };
+    }
+  } catch {
+    bgTimerWorker = null;
+  }
 
   // Pointer Events sürükleme (HTML5 DnD kullanılmaz)
   let dragState: {
@@ -411,6 +446,15 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
       window.clearTimeout(botTimer);
       botTimer = null;
     }
+    if (botWorkerTimerId !== null) {
+      bgTimerCallbacks.delete(botWorkerTimerId);
+      try {
+        bgTimerWorker?.postMessage({ cmd: 'clear', id: botWorkerTimerId });
+      } catch {
+        // Sessizce yoksay
+      }
+      botWorkerTimerId = null;
+    }
   };
 
   const clearPauseCountdownTimer = (): void => {
@@ -493,17 +537,37 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
     }
   };
 
+  const updateTabTitleForTurn = (isMyTurnNow: boolean): void => {
+    try {
+      const hidden =
+        typeof document !== 'undefined' &&
+        document.visibilityState === 'hidden';
+      document.title =
+        isMyTurnNow && hidden ? '▶ Sıra Sende! — colokey101' : 'colokey101';
+    } catch {
+      // Kısıtlı ortam
+    }
+  };
+
   const checkTurnChime = (): void => {
     const m = getActiveMatch();
-    if (!m || isGamePaused()) return;
+    if (!m || isGamePaused()) {
+      updateTabTitleForTurn(false);
+      return;
+    }
     const h = m.hand;
     const mySeat = getMySeat();
-    if (h.phase === 'hand_over' || h.phase === 'match_over') return;
+    if (h.phase === 'hand_over' || h.phase === 'match_over') {
+      updateTabTitleForTurn(false);
+      return;
+    }
+    const isMyTurn = h.currentSeat === mySeat;
+    updateTabTitleForTurn(isMyTurn);
     const key = `${h.handNumber}:${h.currentSeat}:${h.phase}`;
     if (key !== lastNotifiedTurnKey) {
       lastNotifiedTurnKey = key;
       if (
-        h.currentSeat === mySeat &&
+        isMyTurn &&
         (h.phase === 'waiting_draw' ||
           (h.handNumber >= 1 &&
             h.startingSeat === mySeat &&
@@ -750,12 +814,22 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
     if (h.phase === 'hand_over' || h.phase === 'match_over') return;
     if (h.currentSeat === 0) return;
 
-    // Karar #22: Bot hamleleri 1-2 saniye bekler
+    // Karar #22: Bot hamleleri 1-2 saniye bekler (arka plan sekmesinde de durmaz)
     const delayMs = 1000 + Math.floor(Math.random() * 900);
-    botTimer = window.setTimeout(() => {
-      botTimer = null;
-      executeSoloBotStep();
-    }, delayMs);
+    if (bgTimerWorker) {
+      const id = nextWorkerTimerSeq++;
+      botWorkerTimerId = id;
+      bgTimerCallbacks.set(id, () => {
+        if (botWorkerTimerId === id) botWorkerTimerId = null;
+        executeSoloBotStep();
+      });
+      bgTimerWorker.postMessage({ cmd: 'set', id, ms: delayMs });
+    } else {
+      botTimer = window.setTimeout(() => {
+        botTimer = null;
+        executeSoloBotStep();
+      }, delayMs);
+    }
   };
 
   const executeSoloBotStep = (): void => {
@@ -1176,13 +1250,11 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
     },
   });
 
-  // --- MOBİL EKRAN KİLİDİ / UYGULAMA DEĞİŞİMİ (MADDE 20) ---
+  // --- SEKME DEĞİŞİMİ OYUNU DURDURMAZ; YALNIZCA KOPMA/KAPATMA DURDURUR ---
   const handleVisibilityChange = (): void => {
-    if (!roomNode) return;
-    if (document.visibilityState === 'hidden') {
-      roomNode.notifyVisibilityHidden();
-    } else if (document.visibilityState === 'visible') {
-      roomNode.notifyVisibilityVisible();
+    if (document.visibilityState === 'visible') {
+      updateTabTitleForTurn(false);
+      roomNode?.notifyVisibilityVisible();
     }
   };
   const handlePageHide = (): void => {
@@ -1191,11 +1263,16 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
   const handleOnline = (): void => {
     runCloudSync();
   };
+  const handleFirstUserGesture = (): void => {
+    unlockTurnAudio();
+  };
   if (typeof document.addEventListener === 'function') {
     document.addEventListener('visibilitychange', handleVisibilityChange);
   }
   window.addEventListener('pagehide', handlePageHide);
   window.addEventListener('online', handleOnline);
+  window.addEventListener('pointerdown', handleFirstUserGesture);
+  window.addEventListener('keydown', handleFirstUserGesture);
 
   // --- POINTER EVENTS SÜRÜKLEME (ÖLÇEKLİ SAHNEDE DOĞRU KONUM) ---
   const findSlotIndexAtPoint = (clientX: number, clientY: number): number | null => {
@@ -2700,10 +2777,10 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
             );
             return;
           }
-          const remainingAfter = preview.state.hand.hands[mySeat];
-          const canPotentiallyElden =
-            remainingAfter.length === 1 ||
-            preview.state.hand.tableMelds.length > selectedMelds.length;
+          const canPotentiallyElden = canFinishEldenAfterOpening(
+            preview.state,
+            mySeat,
+          );
           if (!preview.state.hand.openingMeetsThreshold && !canPotentiallyElden) {
             rackSlots = preMoveRack;
             turnStartRackSlots = null;
@@ -2790,9 +2867,10 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
           );
           return;
         }
-        const remainingAfter = preview.state.hand.hands[mySeat];
-        const canPotentiallyElden =
-          remainingAfter.length === 1 || preview.state.hand.tableMelds.length > 0;
+        const canPotentiallyElden = canFinishEldenAfterOpening(
+          preview.state,
+          mySeat,
+        );
         if (!preview.state.hand.openingMeetsThreshold && !canPotentiallyElden) {
           rackSlots = preMoveRack;
           turnStartRackSlots = null;
@@ -3916,6 +3994,15 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
 
   return () => {
     clearBotTimer();
+    if (bgTimerWorker) {
+      bgTimerWorker.terminate();
+      bgTimerWorker = null;
+    }
+    if (bgTimerWorkerUrl) {
+      URL.revokeObjectURL(bgTimerWorkerUrl);
+      bgTimerWorkerUrl = null;
+    }
+    updateTabTitleForTurn(false);
     clearPauseCountdownTimer();
     teardownRoom(false);
     cancelActiveDrag();
@@ -3924,6 +4011,8 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
     }
     window.removeEventListener('pagehide', handlePageHide);
     window.removeEventListener('online', handleOnline);
+    window.removeEventListener('pointerdown', handleFirstUserGesture);
+    window.removeEventListener('keydown', handleFirstUserGesture);
     window.removeEventListener('pointermove', handleGlobalPointerMove);
     window.removeEventListener('pointerup', handleGlobalPointerUp);
     window.removeEventListener('pointercancel', handleGlobalPointerCancel);

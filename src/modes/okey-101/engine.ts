@@ -1757,3 +1757,147 @@ export function applyOkey101Action(
 
   return { ok: false, error: 'Bilinmeyen hamle.', state };
 }
+
+/**
+ * Baraj altı bir ilk açış sonrasında, oyuncunun elindeki kalan taşları masadaki
+ * per/çiftlere işleyerek (veya okey alıp işleyerek) elde en fazla 1 taş bırakıp
+ * elden bitirme ihtimalinin olup olmadığını kontrol eder.
+ */
+export function canFinishEldenAfterOpening(
+  state: Okey101MatchState,
+  seat: SeatIndex,
+): boolean {
+  let cur = state;
+  if (cur.hand.hands[seat].length <= 1) return true;
+
+  const allowWrap = cur.config.okey101.allowWrap12131;
+  const maxSteps = cur.hand.hands[seat].length * 2 + 4;
+
+  for (let step = 0; step < maxSteps; step++) {
+    const hand = cur.hand.hands[seat];
+    if (hand.length <= 1) return true;
+
+    let progressed = false;
+
+    // 1) Normal taşları önce, gerçek okeyleri en sona bırakarak tek taş işleme dene
+    const orderedHand = [...hand].sort((a, b) => {
+      const aOkey = isRealOkey(a, cur.hand.okeySpec) ? 1 : 0;
+      const bOkey = isRealOkey(b, cur.hand.okeySpec) ? 1 : 0;
+      return aOkey - bOkey;
+    });
+
+    for (const tile of orderedHand) {
+      for (const meld of cur.hand.tableMelds) {
+        if (meld.type === 'run') {
+          for (const pos of ['start', 'end'] as const) {
+            if (
+              tryLayoffTilesToMeld(
+                meld,
+                [tile],
+                cur.hand.okeySpec,
+                allowWrap,
+                pos,
+              ).valid
+            ) {
+              const res = applyOkey101Action(cur, {
+                type: 'layoff_to_meld',
+                seat,
+                meldId: meld.id,
+                tileIds: [tile.id],
+                position: pos,
+              });
+              if (res.ok) {
+                cur = res.state;
+                progressed = true;
+                break;
+              }
+            }
+          }
+        } else if (
+          tryLayoffTilesToMeld(meld, [tile], cur.hand.okeySpec, allowWrap).valid
+        ) {
+          const res = applyOkey101Action(cur, {
+            type: 'layoff_to_meld',
+            seat,
+            meldId: meld.id,
+            tileIds: [tile.id],
+          });
+          if (res.ok) {
+            cur = res.state;
+            progressed = true;
+          }
+        }
+        if (progressed) break;
+      }
+      if (progressed) break;
+    }
+    if (progressed) continue;
+
+    // 2) Çift işleme açıksa ve seri açan oyuncuysa, çift açana eldeki geçerli çifti işle
+    if (
+      cur.config.okey101.pairLayoffEnabled &&
+      cur.hand.openStatus[seat] === 'melds' &&
+      hand.length >= 3
+    ) {
+      const pairsTarget = SEATS.find(
+        (s) => s !== seat && cur.hand.openStatus[s] === 'pairs',
+      );
+      if (pairsTarget !== undefined) {
+        for (let i = 0; i < hand.length && !progressed; i++) {
+          for (let j = i + 1; j < hand.length && !progressed; j++) {
+            const res = applyOkey101Action(cur, {
+              type: 'layoff_pair_to_pairs_player',
+              seat,
+              targetSeat: pairsTarget,
+              pair: [hand[i]!.id, hand[j]!.id],
+            });
+            if (res.ok) {
+              cur = res.state;
+              progressed = true;
+            }
+          }
+        }
+      }
+    }
+    if (progressed) continue;
+
+    // 3) Perden veya çiftten okey alıp sonraki adımda işleme şansı var mı?
+    for (const tile of orderedHand) {
+      if (isRealOkey(tile, cur.hand.okeySpec)) continue;
+      for (const meld of cur.hand.tableMelds) {
+        if (tryTakeOkeyFromMeld(meld, tile, cur.hand.okeySpec).valid) {
+          const res = applyOkey101Action(cur, {
+            type: 'take_okey_from_meld',
+            seat,
+            meldId: meld.id,
+            tileId: tile.id,
+          });
+          if (res.ok) {
+            cur = res.state;
+            progressed = true;
+            break;
+          }
+        }
+      }
+      if (progressed) break;
+      for (const pair of cur.hand.tablePairs) {
+        const res = applyOkey101Action(cur, {
+          type: 'take_okey_from_pair',
+          seat,
+          pairId: pair.id,
+          tileId: tile.id,
+        });
+        if (res.ok) {
+          cur = res.state;
+          progressed = true;
+          break;
+        }
+      }
+      if (progressed) break;
+    }
+
+    if (!progressed) break;
+  }
+
+  return cur.hand.hands[seat].length <= 1;
+}
