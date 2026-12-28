@@ -335,6 +335,7 @@ export function createYouTubePopupController(opts: {
   let isMinimized = false;
   let isLinkBarOpen = true;
   let isOverlayVisible = false;
+  let isMouseInsideBody = false;
   let currentVideoId: string | null = null;
   let currentListId: string | null = null;
   let currentIsShorts = false;
@@ -429,7 +430,6 @@ export function createYouTubePopupController(opts: {
       playPauseBtnEl.textContent = isPaused ? '▶' : '❚❚';
     }
     if (centerPlayBtnEl) {
-      centerPlayBtnEl.textContent = isPaused ? '▶' : '❚❚';
       centerPlayBtnEl.setAttribute(
         'aria-label',
         isPaused ? 'Videoyu oynat' : 'Videoyu duraklat',
@@ -446,10 +446,15 @@ export function createYouTubePopupController(opts: {
     if (popupEl) {
       popupEl.classList.toggle('yt-popup--overlay', visible);
     }
-    if (visible && currentPlaybackState === 'playing' && !isUserSeeking) {
+    if (
+      visible &&
+      currentPlaybackState === 'playing' &&
+      !isUserSeeking &&
+      !isMouseInsideBody
+    ) {
       overlayHideTimer = window.setTimeout(() => {
         overlayHideTimer = null;
-        if (!isUserSeeking && currentPlaybackState === 'playing') {
+        if (!isUserSeeking && !isMouseInsideBody && currentPlaybackState === 'playing') {
           isOverlayVisible = false;
           popupEl?.classList.remove('yt-popup--overlay');
         }
@@ -493,8 +498,8 @@ export function createYouTubePopupController(opts: {
         ytPlayer.playVideo();
         currentPlaybackState = 'playing';
         syncPausedClass();
-        // Oynatmaya geçince katman kısa süre sonra (veya anında) temizlensin
-        setOverlayVisible(false);
+        // PC'de fare içerideyse panel hover'da kalır; mobilde hemen kapanır
+        setOverlayVisible(isMouseInsideBody);
       }
       emitHostBroadcast(false);
     } catch {
@@ -671,9 +676,6 @@ export function createYouTubePopupController(opts: {
           const playingNow = st === YT_STATE_PLAYING;
           if (playPauseBtnEl) {
             playPauseBtnEl.textContent = playingNow ? '❚❚' : '▶';
-          }
-          if (centerPlayBtnEl) {
-            centerPlayBtnEl.textContent = playingNow ? '❚❚' : '▶';
           }
           if (muteBtnEl) {
             muteBtnEl.textContent = ytPlayer.isMuted() ? '🔇' : '🔊';
@@ -1185,9 +1187,18 @@ export function createYouTubePopupController(opts: {
     // Video gövdesi
     const body = document.createElement('div');
     body.className = 'yt-popup__body';
+    body.addEventListener('pointerenter', (e) => {
+      if (e.pointerType === 'mouse' && (currentVideoId || currentListId)) {
+        isMouseInsideBody = true;
+        setOverlayVisible(true);
+      }
+    });
     body.addEventListener('pointerleave', (e) => {
-      if (e.pointerType === 'mouse' && currentPlaybackState === 'playing' && !isUserSeeking) {
-        setOverlayVisible(false);
+      if (e.pointerType === 'mouse') {
+        isMouseInsideBody = false;
+        if (currentPlaybackState === 'playing' && !isUserSeeking) {
+          setOverlayVisible(false);
+        }
       }
     });
     bodyEl = body;
@@ -1280,7 +1291,8 @@ export function createYouTubePopupController(opts: {
     body.appendChild(osd);
     osdEl = osd;
 
-    // Tek sade orta Play/Pause düğmesi (duraklatılınca YouTube'un gri simgesini tam örter)
+    // Görünmez orta Play/Pause düğmesi: görsel olarak YouTube'un kendi simgesini bırakır,
+    // panel açıkken (PC hover / mobil ilk dokunuş) veya video duraklatılmışken tıklamayı yakalar.
     const centerControls = document.createElement('div');
     centerControls.className = 'yt-center-controls';
     centerControls.style.display = 'none';
@@ -1288,7 +1300,6 @@ export function createYouTubePopupController(opts: {
     const centerPlayBtn = document.createElement('button');
     centerPlayBtn.type = 'button';
     centerPlayBtn.className = 'yt-center-btn yt-center-btn--play';
-    centerPlayBtn.textContent = '❚❚';
     centerPlayBtn.title = 'Oynat / Duraklat (Boşluk)';
     centerPlayBtn.setAttribute('aria-label', 'Oynat veya duraklat');
     centerPlayBtn.addEventListener('click', (e) => {
@@ -1653,6 +1664,7 @@ export function createYouTubePopupController(opts: {
       osdEl = null;
     }
     isOverlayVisible = false;
+    isMouseInsideBody = false;
     lastSeekTarget = null;
     onStateChange?.();
   };
