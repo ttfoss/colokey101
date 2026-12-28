@@ -170,10 +170,15 @@ export function createYouTubePopupController(opts: {
     origY: number;
   } | null = null;
 
+  type ResizeDir = 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw';
+
   let resizeDrag: {
     pointerId: number;
+    dir: ResizeDir;
     startStageX: number;
     startStageY: number;
+    origX: number;
+    origY: number;
     origW: number;
     origH: number;
   } | null = null;
@@ -181,8 +186,7 @@ export function createYouTubePopupController(opts: {
   const clampGeometry = (): void => {
     boxW = Math.max(MIN_W, Math.min(MAX_W, Math.round(boxW)));
     boxH = Math.max(MIN_H, Math.min(MAX_H, Math.round(boxH)));
-    const curW = isMinimized ? 290 : boxW;
-    boxX = Math.max(8, Math.min(UI_THEME.stageWidth - curW - 8, Math.round(boxX)));
+    boxX = Math.max(8, Math.min(UI_THEME.stageWidth - boxW - 8, Math.round(boxX)));
     boxY = Math.max(8, Math.min(UI_THEME.stageHeight - 44, Math.round(boxY)));
   };
 
@@ -191,7 +195,7 @@ export function createYouTubePopupController(opts: {
     clampGeometry();
     popupEl.style.left = `${boxX}px`;
     popupEl.style.top = `${boxY}px`;
-    popupEl.style.width = isMinimized ? '290px' : `${boxW}px`;
+    popupEl.style.width = `${boxW}px`;
     popupEl.style.height = isMinimized ? '38px' : `${boxH}px`;
     popupEl.classList.toggle('yt-popup--minimized', isMinimized);
   };
@@ -245,8 +249,46 @@ export function createYouTubePopupController(opts: {
       applyGeometry();
     } else if (resizeDrag && e.pointerId === resizeDrag.pointerId) {
       const pos = clientToStage(e.clientX, e.clientY);
-      boxW = resizeDrag.origW + (pos.x - resizeDrag.startStageX);
-      boxH = resizeDrag.origH + (pos.y - resizeDrag.startStageY);
+      const dx = pos.x - resizeDrag.startStageX;
+      const dy = pos.y - resizeDrag.startStageY;
+      const { dir, origX, origY, origW, origH } = resizeDrag;
+
+      let nextX = origX;
+      let nextY = origY;
+      let nextW = origW;
+      let nextH = origH;
+
+      if (dir.includes('e')) {
+        nextW = Math.max(
+          MIN_W,
+          Math.min(MAX_W, UI_THEME.stageWidth - 8 - origX, origW + dx),
+        );
+      }
+      if (dir.includes('w')) {
+        const rightEdge = origX + origW;
+        const maxLeft = rightEdge - MIN_W;
+        const minLeft = Math.max(8, rightEdge - MAX_W);
+        nextX = Math.max(minLeft, Math.min(maxLeft, origX + dx));
+        nextW = rightEdge - nextX;
+      }
+      if (dir.includes('s')) {
+        nextH = Math.max(
+          MIN_H,
+          Math.min(MAX_H, UI_THEME.stageHeight - 8 - origY, origH + dy),
+        );
+      }
+      if (dir.includes('n')) {
+        const bottomEdge = origY + origH;
+        const maxTop = bottomEdge - MIN_H;
+        const minTop = Math.max(8, bottomEdge - MAX_H);
+        nextY = Math.max(minTop, Math.min(maxTop, origY + dy));
+        nextH = bottomEdge - nextY;
+      }
+
+      boxX = nextX;
+      boxY = nextY;
+      boxW = nextW;
+      boxH = nextH;
       applyGeometry();
     }
   };
@@ -428,25 +470,39 @@ export function createYouTubePopupController(opts: {
 
     el.appendChild(body);
 
-    // Sağ alt köşeden serbestçe büyüt / küçült tutamacı
-    const resizeHandle = document.createElement('div');
-    resizeHandle.className = 'yt-popup__resize';
-    resizeHandle.title = 'Boyutlandır';
-    resizeHandle.addEventListener('pointerdown', (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      if (isMinimized) return;
-      const pos = clientToStage(e.clientX, e.clientY);
-      resizeDrag = {
-        pointerId: e.pointerId,
-        startStageX: pos.x,
-        startStageY: pos.y,
-        origW: boxW,
-        origH: boxH,
-      };
-      el.classList.add('yt-popup--interacting');
-    });
-    el.appendChild(resizeHandle);
+    // 4 kenar + 4 köşe görünmez boyutlandırma alanları
+    const resizeDirs: readonly ResizeDir[] = [
+      'n',
+      's',
+      'e',
+      'w',
+      'ne',
+      'nw',
+      'se',
+      'sw',
+    ];
+    for (const dir of resizeDirs) {
+      const handle = document.createElement('div');
+      handle.className = `yt-popup__resize yt-popup__resize--${dir}`;
+      handle.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (isMinimized) return;
+        const pos = clientToStage(e.clientX, e.clientY);
+        resizeDrag = {
+          pointerId: e.pointerId,
+          dir,
+          startStageX: pos.x,
+          startStageY: pos.y,
+          origX: boxX,
+          origY: boxY,
+          origW: boxW,
+          origH: boxH,
+        };
+        el.classList.add('yt-popup--interacting');
+      });
+      el.appendChild(handle);
+    }
 
     bar.addEventListener('submit', (e) => {
       e.preventDefault();
