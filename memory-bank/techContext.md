@@ -2,7 +2,8 @@
 
 ## Teknoloji Yığını
 - **Dil:** TypeScript (strict mode)
-- **Derleyici / Geliştirme Sunucusu:** Vite (statik build, GitHub Pages uyumlu `base: './'`)
+- **Derleyici / Geliştirme Sunucusu:** Vite (statik build, GitHub Pages + PWA uyumlu `base: './'`)
+- **PWA & Dağıtım:** `public/manifest.webmanifest` (`colokey101`, `standalone`, `landscape`), `public/sw.js` (aynı-origin statik önbellekleme, PeerJS trafiğine dokunmaz), `public/icons/`, `.github/workflows/deploy-pages.yml`
 - **Test Çatısı:** Vitest
 - **Ağ (Aşama 4):** PeerJS (WebRTC tam eşler arası ağ, yetkili host yok, backend yok)
 - **Depolama (Aşama 4–5):** `localStorage` (profil, sürüm+özetli tam oyun durumu kopyası, özel ayar şablonları) + IndexedDB (kalıcı maç kayıtları)

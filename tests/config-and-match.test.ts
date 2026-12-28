@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  BOT_CHARACTERS,
   STANDARD_OKEY_101_CONFIG,
   createStandardRuleConfig,
   parseRuleConfig,
@@ -10,6 +11,7 @@ import {
   buildMatchRecord,
   calculateIndividualNetScores,
   normalizeTeamKey,
+  verifyMatchRecordIntegrity,
 } from '../src/match';
 
 function makeParticipants(
@@ -153,7 +155,7 @@ describe('Maç Sonucu ve Net Puan Hesaplaması (Karar #26 & #27)', () => {
     expect(team13.isWinner).toBe(false);
   });
 
-  it('botlu 101 maçı mode="101" ve isBotMatch=true olur', () => {
+  it('botlu 101 maçı mode="101", isBotMatch=true olur ve 3 özel bot karakteri tanımlıdır', () => {
     const record = buildMatchRecord({
       matchId: 'm-bot',
       playedAt: '2026-12-26T10:00:00.000Z',
@@ -164,5 +166,51 @@ describe('Maç Sonucu ve Net Puan Hesaplaması (Karar #26 & #27)', () => {
     });
     expect(record.mode).toBe('101');
     expect(record.isBotMatch).toBe(true);
+    expect(record.isRanked).toBe(true);
+    expect(record.recordHash).toHaveLength(64);
+    expect(verifyMatchRecordIntegrity(record).ok).toBe(true);
+    expect(BOT_CHARACTERS.map((b) => b.displayName)).toEqual([
+      'Polat Perimdar',
+      'Joker Ziya',
+      'Gösterge Necmi',
+    ]);
+  });
+
+  it('verifyMatchRecordIntegrity bozuk SHA-256 özeti ve el-toplam uyuşmazlığını reddeder', () => {
+    const cfg = createStandardRuleConfig({ ranked: true });
+    const record = buildMatchRecord({
+      matchId: 'm-integrity',
+      playedAt: '2026-12-28T01:00:00.000Z',
+      config: cfg,
+      participants: makeParticipants(false),
+      totalScores: [-101, 150, 200, 250],
+      hands: [
+        {
+          handNumber: 1,
+          finishKind: 'normal',
+          winnerSeat: 0,
+          scoresBySeat: [-101, 150, 200, 250],
+          penalties: [],
+        },
+      ],
+    });
+
+    expect(verifyMatchRecordIntegrity(record).ok).toBe(true);
+
+    // 1) İçerik değiştirilince recordHash tutmaz -> reddedilir
+    const tamperedHash = {
+      ...record,
+      players: [
+        { ...record.players[0], totalScore: -999 },
+        record.players[1],
+        record.players[2],
+        record.players[3],
+      ] as typeof record.players,
+    };
+    expect(verifyMatchRecordIntegrity(tamperedHash).ok).toBe(false);
+
+    // 2) recordHash silinse bile el toplamı ile oyuncu toplamı uyuşmazsa reddedilir!
+    const { recordHash: _stripped, ...withoutHash } = tamperedHash;
+    expect(verifyMatchRecordIntegrity(withoutHash).ok).toBe(false);
   });
 });

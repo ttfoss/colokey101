@@ -146,9 +146,9 @@ describe('Madde 32: Profil, IndexedDB Maç Kaydı, JSON Yedek ve P2P Senkronizas
       idbFactory: new IDBFactory(),
     });
     const merge1 = await store2.mergeMatchRecords(parsed.matches);
-    expect(merge1).toEqual({ added: 2, skipped: 0 });
+    expect(merge1).toEqual({ added: 2, repaired: 0, skipped: 0 });
     const merge2 = await store2.mergeMatchRecords(parsed.matches);
-    expect(merge2).toEqual({ added: 0, skipped: 2 });
+    expect(merge2).toEqual({ added: 0, repaired: 0, skipped: 2 });
     expect(await store2.countMatches()).toBe(2);
   });
 
@@ -203,5 +203,51 @@ describe('Madde 32: Profil, IndexedDB Maç Kaydı, JSON Yedek ve P2P Senkronizas
     expect((await storeA.getAllMatchIds()).sort()).toEqual(['m-1', 'm-2', 'm-3', 'm-4']);
     expect((await storeB.getAllMatchIds()).sort()).toEqual(['m-1', 'm-2', 'm-3', 'm-4']);
     expect((await storeC.getAllMatchIds()).sort()).toEqual(['m-1', 'm-2', 'm-3', 'm-4']);
+  });
+
+  it('P2P senkronizasyon bozuk yerel kaydı sağlam kopyayla otomatik onarır (self-heal) ve sağlam kaydı asla ezmez', async () => {
+    const hub = new InMemoryMeshHub();
+    const tGood = hub.createTransport('HEAL01', 0);
+    const tCorrupt = hub.createTransport('HEAL01', 1);
+
+    const storeGood = new MemoryMatchStore();
+    const storeCorrupt = new MemoryMatchStore();
+
+    const validMatch = makeSampleMatch('m-heal', '2026-12-28T02:00:00.000Z');
+    await storeGood.saveMatchRecord(validMatch);
+
+    // İkinci cihazdaki aynı matchId'li kaydın içeriği bozulmuş (hash tutmuyor)
+    storeCorrupt._injectRawForTest('m-heal', {
+      ...validMatch,
+      recordHash: '0'.repeat(64),
+    });
+
+    // Bozuk kayıt okunurken yok sayılır
+    expect(await storeCorrupt.getMatchRecord('m-heal')).toBeNull();
+
+    const syncGood = new MatchArchiveSyncController({
+      matchStore: storeGood,
+      send: (id, msg) => tGood.send(id, msg),
+    });
+    const syncCorrupt = new MatchArchiveSyncController({
+      matchStore: storeCorrupt,
+      send: (id, msg) => tCorrupt.send(id, msg),
+    });
+
+    tGood.onPeerConnected((id) => void syncGood.onPeerConnected(id));
+    tCorrupt.onPeerConnected((id) => void syncCorrupt.onPeerConnected(id));
+    tGood.onMessage((id, msg) => void syncGood.handleMessage(id, msg));
+    tCorrupt.onMessage((id, msg) => void syncCorrupt.handleMessage(id, msg));
+
+    await tGood.connect();
+    await tCorrupt.connect();
+    await new Promise((r) => setTimeout(r, 25));
+
+    // Bozuk cihaz sağlam eşten kaydı çekip kendini onarmış olmalı
+    const repaired = await storeCorrupt.getMatchRecord('m-heal');
+    expect(repaired?.matchId).toBe('m-heal');
+    expect(repaired?.recordHash).toBe(validMatch.recordHash);
+    expect(await storeGood.countMatches()).toBe(1);
+    expect(await storeCorrupt.countMatches()).toBe(1);
   });
 });

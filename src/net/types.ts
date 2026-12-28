@@ -217,6 +217,7 @@ export type NetMessage =
   | {
       readonly type: 'match_sync_ids';
       readonly matchIds: readonly string[];
+      readonly digests?: Readonly<Record<string, string>>;
     }
   | {
       readonly type: 'match_sync_request';

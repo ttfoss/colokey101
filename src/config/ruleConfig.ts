@@ -6,6 +6,8 @@ export const PENALTY_MAX = 1010;
 export interface Okey101RuleConfig {
   readonly totalHands: number;
   readonly paired: boolean;
+  /** true = Kapışma (sıralamaya dahil), false = Isınma (sıralamasız) */
+  readonly ranked: boolean;
   readonly katlamali: boolean;
   readonly penaltiesEnabled: boolean;
   readonly allowWrap12131: boolean;
@@ -39,6 +41,7 @@ export const STANDARD_OKEY_101_CONFIG: Readonly<Okey101RuleConfig> =
   Object.freeze({
     totalHands: 5,
     paired: false,
+    ranked: true,
     katlamali: true,
     penaltiesEnabled: true,
     allowWrap12131: true,
@@ -61,12 +64,14 @@ export const STANDARD_OKEY_101_CONFIG: Readonly<Okey101RuleConfig> =
 
 export function createStandardRuleConfig(options?: {
   readonly paired?: boolean;
+  readonly ranked?: boolean;
 }): RuleConfig {
   return {
     mode: '101',
     okey101: {
       ...STANDARD_OKEY_101_CONFIG,
       paired: options?.paired ?? STANDARD_OKEY_101_CONFIG.paired,
+      ranked: options?.ranked ?? STANDARD_OKEY_101_CONFIG.ranked,
     },
   };
 }

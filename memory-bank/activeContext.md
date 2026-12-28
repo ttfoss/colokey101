@@ -1,23 +1,19 @@
 # Aktif Bağlam (Active Context)
 
 ## Mevcut Aşama
-**Aşama 4 kapatıldı.** Aşama 5'e geçmek için hazır (`xdo` bekleniyor).
+**Aşama 1–5 tamamlandı (`colokey101` + PWA + GitHub Pages hazır).**
 
-## Aşama 4 Kapanış Özeti
-- **Eşler Arası Ağ ve Arka Plan Yürütücüsü (`src/net/`):**
-  - PeerJS tam eşler arası ağ (`PeerJsMeshTransport`) ve sabit 8 slotlu (`s0..s7`) sunucusuz oda keşfi kuruldu; odayı kuran düşse bile oda linki çalışmaya devam eder, glare koruması yanlış kopma üretmez.
-  - Yetkili host olmadan arka plan yürütücüsü (`RoomNode`) hamleleri doğrular, sıralar ve botları 1–2 sn gecikmeyle oynatır; arayüzde yürütücü belirtisi veya ayrıcalığı yoktur.
-  - Her hamle sonrası tam durum sürüm numarası ve senkron SHA-256 özetiyle tüm bağlı cihazlara kopyalanıp yerelde saklanır; bağlı başka cihaz varsa en az 1 diğer cihaz onaylayınca (ACK) kesinleşir.
-  - Yürütücü düşerse giriş sırasındaki ilk bağlı masaüstü, yoksa ilk bağlı telefon devralır; epoch + deterministik öncelik ile çift yürütücü (split-brain) engellenir.
-  - Özeti tutmayan veya 106 taş sayımı bozuk kopyalar yok sayılıp sağlam cihazdan yenilenir; aynı sürümde çoğunluk, eşitlikte yürütücü kopyası geçerli sayılır; hiç sağlam kopya yoksa `redealOkey101CurrentHand` ile el önceki ellerin puanlarıyla yeniden dağıtılır.
-  - Ekran kilidi/uygulama değişimi (`visibilitychange`/`pagehide`) ve kopmalarda oyun anında durur; 60 sn sonra `"Botla devam"` çoğunluk oylaması açılır; mola (2+ insan veya tek insanda 1 istek, 1 dk, erken bitirme, tekrarlanabilir) ve koltuk devralma (çoğunluk onayı, (a) puanı devral / (b) devralma, baştan bot koltuğu istatistik dışı, `"Masa dolu"`) eklendi.
-- **Profil, IndexedDB Maç Kaydı ve P2P Senkronizasyon (`src/storage/`, `src/net/matchSync.ts`):**
-  - İlk girişte ad seçimi ve kalıcı `playerId`, profil dışa/içe aktarımı, `IndexedDbMatchStore` (`mode: "101"`, `matchId` tekilliği), tam JSON yedek alma/yükleme ve eşler bağlanınca çiftsiz P2P maç kaydı birleştirme eklendi.
-  - Sıralama içi / dışı ayrımı tamamen kaldırıldı (`isStandardRuleConfig`, `isRanked`, `isStandardConfig` ve ilgili rozetler silindi); her maç kural ayarından bağımsız olarak sıralamaya dahildir (4 insan maçları ana tabloda, botlu maçlar `"Botlara karşı"` sekmesinde).
-- **Arayüz Entegrasyonu (`src/ui/`):**
-  - Masa, ıstaka, köşe taşları, per alanları ve per paneli aktif koltuk (`mySeat`) perspektifine göre döndürüldü; başkasının hamlesinde ıstaka DOM izolasyonu korundu.
-  - Çok oyunculu oda lobisi, link kopyalama, küçük `"Oylamalar"` düğmesi/penceresi, kompakt duraklatma/mola şeridi ve koltuk devralma ekranı kırmızı/yeşil kullanmadan eklendi.
-- **Doğrulama:** **9 test dosyasında 78 test yeşil** (Madde 21a zorunlu dayanıklılık testleri, `fake-indexeddb` ve P2P senkronizasyon testleri dahil), `tsc --noEmit` ve `vite build` hatasız.
-
-## Sonraki Adım
-`xdo` ile **Aşama 5** (101 Okey leaderboard — bireysel + takım + `"Botlara karşı"` sekmesi, karşılaşma ekranı ve maç maç net puan grafiği) başlatılacak.
+## Aşama 5 Kapanış Özeti
+- **Proje Adı, Modlar ve 3 Özel Bot Karakteri (`src/config/`):**
+  - Proje **`colokey101`** olarak adlandırıldı (`package.json`, `index.html`, lobi ve PWA manifesti).
+  - Otomatik `"Sıralama dışı"` kavramı kaldırıldı; maç öncesi elle seçilen **`Kapışma`** (sıralamaya dahil, varsayılan `ranked: true`) ve **`Isınma`** (sıralamasız, `ranked: false`) modları eklendi. Çevrimdışı iken `Kapışma` seçilemez (`"Kapışma için internet bağlantısı gerekir"` uyarısı, `Isınma` seçili kalır).
+  - Sabit kimlikli 3 bot karakteri ([bots.ts](file:///home/velitegin/.antigravity/src/config/bots.ts)) eklendi: **`Polat Perimdar`**, **`Joker Ziya`**, **`Gösterge Necmi`**. `Kapışma` maçlarında gerçek karakterler olarak sıralamaya katılırlar.
+- **P2P Kayıt Bütünlük Sertleştirmesi (`src/core/hash.ts`, `src/match/scoring.ts`, `src/storage/matchStore.ts`, `src/net/matchSync.ts`, `src/net/roomNode.ts`):**
+  - Her `MatchRecord` bitişte SHA-256 `recordHash` ile mühürlenir; `verifyMatchRecordIntegrity` hem SHA-256 özetini hem el-toplam / ceza-toplam / takım-toplam / kazanan tutarlılığını doğrular.
+  - P2P eşitleme yalnızca eklemeli (union-only) + in-flight tekilleştirmelidir; yerelde sağlam kayıt asla ezilmez, bozuk kayıt varsa sağlam eşten otomatik onarılır (self-heal). Maç sonu hamlesinde yürütücü düşse bile devralan yürütücü son `finalMatchRecord` kaydını güvenceye alır.
+- **Sıralama, Karşılaşma ve Puan Grafiği (`src/stats/`, `src/ui/statsModal.ts`):**
+  - **Az puan daha iyi (*fewer is better*):** Oyuncular arası çıkarma/toplama olmadan doğrudan 101 Okey puanı kullanılır; ana sıralama ölçütü **Ortalama Puan (`Toplam Puan / Toplam Maç`)** (artan sıra — en düşük ortalama 1. sırada), ayrıca toplam puan, toplam maç, galibiyet %, en iyi/kötü maç, son 5 maç, bitiş türleri ve yenen ceza gösterilir.
+  - Bireysel (`Tümü / Eşsiz / Eşli`), Takım (`Ali+Ayşe` = `Ayşe+Ali`), Karşılaşma (eş olunan maçlar oyuncu karşılaşmasına girmez) ve renk körü uyumlu saf SVG Puan Grafiği (ters Y ekseni: düşük/iyi puan yukarıda, farklı çizgi stili + nokta şekli + ad etiketi) eklendi.
+- **PWA ve GitHub Pages (`public/`, `.github/workflows/deploy-pages.yml`):**
+  - `manifest.webmanifest`, `icon.svg`, `icon-192.png`, `icon-512.png`, PeerJS trafiğine dokunmayan `sw.js` ve otomatik GitHub Pages yayın iş akışı eklendi.
+- **Doğrulama:** **10 test dosyasında 84 test yeşil**, `tsc --noEmit` ve `vite build` hatasız.

@@ -1,16 +1,22 @@
+import {
+  computeMatchRecordHash,
+  verifyMatchRecordIntegrity,
+} from '../match/scoring';
 import { MatchRecord } from '../match/types';
 import { PlayerProfile, parsePlayerProfileJson } from './profileStore';
 
 export interface MatchRecordRepository {
-  /** Yeni kayıt eklendiyse true, aynı matchId zaten varsa false döner. */
+  /** Yeni kayıt eklendiyse (veya bozuk yerel kayıt sağlam olanla onarıldıysa) true döner. */
   saveMatchRecord(record: MatchRecord): Promise<boolean>;
   getMatchRecord(matchId: string): Promise<MatchRecord | null>;
   getAllMatchRecords(): Promise<MatchRecord[]>;
   getAllMatchIds(): Promise<string[]>;
+  /** Yalnızca bütünlüğü sağlam yerel kayıtların matchId -> recordHash haritasını döner. */
+  getAllMatchDigests(): Promise<Record<string, string>>;
   getMatchesByIds(ids: readonly string[]): Promise<MatchRecord[]>;
   mergeMatchRecords(
     records: readonly MatchRecord[],
-  ): Promise<{ added: number; skipped: number }>;
+  ): Promise<{ added: number; repaired: number; skipped: number }>;
   countMatches(): Promise<number>;
 }
 
@@ -20,37 +26,8 @@ const DB_VERSION = 1;
 const STORE_NAME = 'matches';
 
 export function validateMatchRecord(raw: unknown): MatchRecord | null {
-  if (typeof raw !== 'object' || raw === null) return null;
-  const r = raw as Partial<MatchRecord>;
-  if (
-    typeof r.matchId !== 'string' ||
-    r.matchId.trim().length === 0 ||
-    typeof r.playedAt !== 'string' ||
-    r.mode !== '101' ||
-    typeof r.paired !== 'boolean' ||
-    typeof r.config !== 'object' ||
-    r.config === null ||
-    r.config.mode !== '101' ||
-    !Array.isArray(r.players) ||
-    r.players.length !== 4 ||
-    !Array.isArray(r.hands)
-  ) {
-    return null;
-  }
-
-  for (const p of r.players) {
-    if (
-      typeof p !== 'object' ||
-      p === null ||
-      typeof p.playerId !== 'string' ||
-      typeof p.displayName !== 'string' ||
-      typeof p.totalScore !== 'number'
-    ) {
-      return null;
-    }
-  }
-
-  return r as MatchRecord;
+  const res = verifyMatchRecordIntegrity(raw);
+  return res.ok ? res.record : null;
 }
 
 function sortMatchesDesc(records: MatchRecord[]): MatchRecord[] {
@@ -60,57 +37,102 @@ function sortMatchesDesc(records: MatchRecord[]): MatchRecord[] {
 export class MemoryMatchStore implements MatchRecordRepository {
   private readonly map = new Map<string, MatchRecord>();
 
+  /** Testlerde bozuk yerel kayıt senaryosunu simüle etmek için. */
+  _injectRawForTest(matchId: string, raw: unknown): void {
+    this.map.set(matchId, raw as MatchRecord);
+  }
+
   async saveMatchRecord(record: MatchRecord): Promise<boolean> {
     const valid = validateMatchRecord(record);
     if (!valid) return false;
-    if (this.map.has(valid.matchId)) return false;
+    const existing = this.map.get(valid.matchId);
+    if (existing !== undefined && validateMatchRecord(existing) !== null) {
+      // Yereldeki sağlam kayıt asla ezilmez (immutable)
+      return false;
+    }
     this.map.set(valid.matchId, structuredClone(valid));
     return true;
   }
 
   async getMatchRecord(matchId: string): Promise<MatchRecord | null> {
     const found = this.map.get(matchId);
-    return found ? structuredClone(found) : null;
+    const valid = found ? validateMatchRecord(found) : null;
+    return valid ? structuredClone(valid) : null;
   }
 
   async getAllMatchRecords(): Promise<MatchRecord[]> {
-    return sortMatchesDesc(
-      Array.from(this.map.values()).map((r) => structuredClone(r)),
-    );
+    const validList: MatchRecord[] = [];
+    for (const raw of this.map.values()) {
+      const valid = validateMatchRecord(raw);
+      if (valid) validList.push(structuredClone(valid));
+    }
+    return sortMatchesDesc(validList);
   }
 
   async getAllMatchIds(): Promise<string[]> {
-    return Array.from(this.map.keys());
+    const ids: string[] = [];
+    for (const [id, raw] of this.map.entries()) {
+      if (validateMatchRecord(raw) !== null) {
+        ids.push(id);
+      }
+    }
+    return ids;
+  }
+
+  async getAllMatchDigests(): Promise<Record<string, string>> {
+    const digests: Record<string, string> = {};
+    for (const [id, raw] of this.map.entries()) {
+      const valid = validateMatchRecord(raw);
+      if (valid) {
+        digests[id] = valid.recordHash ?? computeMatchRecordHash(valid);
+      }
+    }
+    return digests;
   }
 
   async getMatchesByIds(ids: readonly string[]): Promise<MatchRecord[]> {
     const out: MatchRecord[] = [];
     for (const id of ids) {
-      const rec = this.map.get(id);
-      if (rec) out.push(structuredClone(rec));
+      const raw = this.map.get(id);
+      const valid = raw ? validateMatchRecord(raw) : null;
+      if (valid) out.push(structuredClone(valid));
     }
     return out;
   }
 
   async mergeMatchRecords(
     records: readonly MatchRecord[],
-  ): Promise<{ added: number; skipped: number }> {
+  ): Promise<{ added: number; repaired: number; skipped: number }> {
     let added = 0;
+    let repaired = 0;
     let skipped = 0;
     for (const raw of records) {
       const valid = validateMatchRecord(raw);
-      if (!valid || this.map.has(valid.matchId)) {
+      if (!valid) {
         skipped++;
         continue;
       }
-      this.map.set(valid.matchId, structuredClone(valid));
-      added++;
+      const existing = this.map.get(valid.matchId);
+      if (existing === undefined) {
+        this.map.set(valid.matchId, structuredClone(valid));
+        added++;
+      } else if (validateMatchRecord(existing) === null) {
+        // Bozuk yerel kaydı sağlam kopyayla onar (self-heal)
+        this.map.set(valid.matchId, structuredClone(valid));
+        repaired++;
+      } else {
+        skipped++;
+      }
     }
-    return { added, skipped };
+    return { added, repaired, skipped };
   }
 
   async countMatches(): Promise<number> {
-    return this.map.size;
+    let count = 0;
+    for (const raw of this.map.values()) {
+      if (validateMatchRecord(raw) !== null) count++;
+    }
+    return count;
   }
 }
 
@@ -143,6 +165,7 @@ export class IndexedDbMatchStore implements MatchRecordRepository {
             keyPath: 'matchId',
           });
           store.createIndex('playedAt', 'playedAt', { unique: false });
+          store.createIndex('isRanked', 'isRanked', { unique: false });
           store.createIndex('isBotMatch', 'isBotMatch', { unique: false });
         }
       };
@@ -161,15 +184,19 @@ export class IndexedDbMatchStore implements MatchRecordRepository {
       const tx = db.transaction(STORE_NAME, 'readwrite');
       const store = tx.objectStore(STORE_NAME);
       const getReq = store.get(valid.matchId);
-      let inserted = false;
+      let written = false;
 
       getReq.onsuccess = () => {
         if (getReq.result === undefined) {
           store.add(structuredClone(valid));
-          inserted = true;
+          written = true;
+        } else if (validateMatchRecord(getReq.result) === null) {
+          // Bozuk yerel kayıt sağlam olanla onarılır; sağlam kayıt asla ezilmez
+          store.put(structuredClone(valid));
+          written = true;
         }
       };
-      tx.oncomplete = () => resolve(inserted);
+      tx.oncomplete = () => resolve(written);
       tx.onerror = () =>
         reject(tx.error ?? new Error('Maç kaydı yazılamadı.'));
       tx.onabort = () =>
@@ -183,8 +210,7 @@ export class IndexedDbMatchStore implements MatchRecordRepository {
       const tx = db.transaction(STORE_NAME, 'readonly');
       const req = tx.objectStore(STORE_NAME).get(matchId);
       req.onsuccess = () => {
-        const valid = validateMatchRecord(req.result);
-        resolve(valid);
+        resolve(validateMatchRecord(req.result));
       };
       req.onerror = () => reject(req.error ?? new Error('Maç kaydı okunamadı.'));
     });
@@ -206,16 +232,17 @@ export class IndexedDbMatchStore implements MatchRecordRepository {
   }
 
   async getAllMatchIds(): Promise<string[]> {
-    const db = await this.openDb();
-    return new Promise<string[]>((resolve, reject) => {
-      const tx = db.transaction(STORE_NAME, 'readonly');
-      const req = tx.objectStore(STORE_NAME).getAllKeys();
-      req.onsuccess = () => {
-        resolve((req.result as unknown[]).map((k) => String(k)));
-      };
-      req.onerror = () =>
-        reject(req.error ?? new Error('Maç kimlikleri okunamadı.'));
-    });
+    const all = await this.getAllMatchRecords();
+    return all.map((r) => r.matchId);
+  }
+
+  async getAllMatchDigests(): Promise<Record<string, string>> {
+    const all = await this.getAllMatchRecords();
+    const digests: Record<string, string> = {};
+    for (const r of all) {
+      digests[r.matchId] = r.recordHash ?? computeMatchRecordHash(r);
+    }
+    return digests;
   }
 
   async getMatchesByIds(ids: readonly string[]): Promise<MatchRecord[]> {
@@ -227,7 +254,7 @@ export class IndexedDbMatchStore implements MatchRecordRepository {
 
   async mergeMatchRecords(
     records: readonly MatchRecord[],
-  ): Promise<{ added: number; skipped: number }> {
+  ): Promise<{ added: number; repaired: number; skipped: number }> {
     const validList: MatchRecord[] = [];
     let skipped = 0;
     const seen = new Set<string>();
@@ -243,43 +270,44 @@ export class IndexedDbMatchStore implements MatchRecordRepository {
     }
 
     if (validList.length === 0) {
-      return { added: 0, skipped };
+      return { added: 0, repaired: 0, skipped };
     }
 
     const db = await this.openDb();
-    return new Promise<{ added: number; skipped: number }>((resolve, reject) => {
-      const tx = db.transaction(STORE_NAME, 'readwrite');
-      const store = tx.objectStore(STORE_NAME);
-      let added = 0;
+    return new Promise<{ added: number; repaired: number; skipped: number }>(
+      (resolve, reject) => {
+        const tx = db.transaction(STORE_NAME, 'readwrite');
+        const store = tx.objectStore(STORE_NAME);
+        let added = 0;
+        let repaired = 0;
 
-      for (const rec of validList) {
-        const getReq = store.get(rec.matchId);
-        getReq.onsuccess = () => {
-          if (getReq.result === undefined) {
-            store.add(structuredClone(rec));
-            added++;
-          } else {
-            skipped++;
-          }
-        };
-      }
+        for (const rec of validList) {
+          const getReq = store.get(rec.matchId);
+          getReq.onsuccess = () => {
+            if (getReq.result === undefined) {
+              store.add(structuredClone(rec));
+              added++;
+            } else if (validateMatchRecord(getReq.result) === null) {
+              store.put(structuredClone(rec));
+              repaired++;
+            } else {
+              skipped++;
+            }
+          };
+        }
 
-      tx.oncomplete = () => resolve({ added, skipped });
-      tx.onerror = () =>
-        reject(tx.error ?? new Error('Maç kayıtları birleştirilemedi.'));
-      tx.onabort = () =>
-        reject(tx.error ?? new Error('Maç birleştirme iptal edildi.'));
-    });
+        tx.oncomplete = () => resolve({ added, repaired, skipped });
+        tx.onerror = () =>
+          reject(tx.error ?? new Error('Maç kayıtları birleştirilemedi.'));
+        tx.onabort = () =>
+          reject(tx.error ?? new Error('Maç birleştirme iptal edildi.'));
+      },
+    );
   }
 
   async countMatches(): Promise<number> {
-    const db = await this.openDb();
-    return new Promise<number>((resolve, reject) => {
-      const tx = db.transaction(STORE_NAME, 'readonly');
-      const req = tx.objectStore(STORE_NAME).count();
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => reject(req.error ?? new Error('Maç sayısı alınamadı.'));
-    });
+    const all = await this.getAllMatchRecords();
+    return all.length;
   }
 }
 

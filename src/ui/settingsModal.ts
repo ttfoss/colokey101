@@ -19,6 +19,7 @@ export interface RenderSettingsModalParams {
   readonly config: RuleConfig;
   readonly prefs: UiPreferences;
   readonly locked: boolean;
+  readonly isOffline: boolean;
   readonly onConfigChange: (next: RuleConfig) => void;
   readonly onPrefsChange: (next: UiPreferences) => void;
   readonly onClose: () => void;
@@ -30,6 +31,7 @@ export interface RenderSettingsModalParams {
  * - Maç öncesi tüm kurallar ve puanlar değiştirilebilir, adla kaydedilip
  *   JSON olarak dışa/içe aktarılabilir, standarda dönülebilir.
  * - Oyun başlayınca kurallar kilitlenir (yalnızca harf/sembol ve ses değişebilir).
+ * - Otomatik sıralama dışı yoktur; Kapışma (sıralamalı) / Isınma (sıralamasız) elle seçilir.
  */
 export function renderSettingsModal(
   params: RenderSettingsModalParams,
@@ -38,6 +40,7 @@ export function renderSettingsModal(
     config,
     prefs,
     locked,
+    isOffline,
     onConfigChange,
     onPrefsChange,
     onClose,
@@ -53,11 +56,16 @@ export function renderSettingsModal(
   const card = document.createElement('div');
   card.className = 'modal-card modal-card--settings';
 
+  const isRanked = !isOffline && config.okey101.ranked;
+
   const head = document.createElement('div');
   head.className = 'modal-card__head';
   head.innerHTML = `
     <div class="settings-head-left">
       <h2 class="modal-card__title">Ayarlar</h2>
+      <span class="rule-badge ${isRanked ? 'rule-badge--std' : 'rule-badge--unranked'}">
+        ${isRanked ? 'Kapışma (Sıralamalı)' : 'Isınma (Sıralamasız)'}
+      </span>
       ${locked ? '<span class="rule-badge rule-badge--locked">🔒 Oyun başladı — kurallar kilitli</span>' : ''}
     </div>
   `;
@@ -195,6 +203,14 @@ export function renderSettingsModal(
   const fmtMult = (v: number) => `×${v}`;
   const fmtPenalty = (v: number) => (v === 0 ? 'Kapalı' : String(v));
 
+  addToggleField('Kapışma modu (Sıralamaya dahil)', isRanked, (v) => {
+    if (v && isOffline) {
+      onNotify('Kapışma için internet bağlantısı gerekir.');
+      update101({ ranked: false });
+      return;
+    }
+    update101({ ranked: v });
+  });
   addStepperField('Toplam el sayısı', c.totalHands, 1, 21, 1, (v) =>
     update101({ totalHands: v }),
   );
@@ -311,7 +327,7 @@ export function renderSettingsModal(
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'okey-101-ayar.json';
+    a.download = 'colokey101-ayar.json';
     a.click();
     URL.revokeObjectURL(url);
     onNotify('Ayar JSON dosyası indirildi.');
@@ -352,6 +368,7 @@ export function renderSettingsModal(
   resetBtn.addEventListener('click', () => {
     const std = createStandardRuleConfig({
       paired: config.okey101.paired,
+      ranked: !isOffline,
     });
     onConfigChange(std);
     onNotify('Standart kurallara dönüldü.');
@@ -375,7 +392,7 @@ export function renderSettingsModal(
       row.innerHTML = `
         <span class="preset-row__name">
           <strong>${preset.name}</strong>
-          <small>101 Okey</small>
+          <small>colokey101</small>
         </span>
       `;
       const btns = document.createElement('div');

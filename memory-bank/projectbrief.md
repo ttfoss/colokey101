@@ -1,7 +1,7 @@
-# Proje Özeti — 101 Okey
+# Proje Özeti — colokey101
 
 ## Amaç
-TypeScript + Vite ile 4 kişilik, Türkçe, sabit `1280×720` ölçeklenen gerçek okey masası görünümüyle masaüstü ve yatay mobil tarayıcıda çalışan (responsive/cihaza özel yerleşim yok), backend olmadan GitHub Pages üzerinde statik çalışan 101 Okey oyunu.
+TypeScript + Vite ile 4 kişilik, Türkçe, sabit `1280×720` ölçeklenen gerçek okey masası görünümüyle masaüstü ve yatay mobil tarayıcıda çalışan (responsive/cihaza özel yerleşim yok), backend olmadan GitHub Pages + PWA üzerinde statik çalışan 101 Okey oyunu (`colokey101`).
 
 ## Ekran, Masa ve Arayüz Kararları
 - **Sabit Sahne:** Responsive tasarım ve cihaza özel yerleşim yoktur. Tek sabit `1280×720` sahne oranı bozulmadan ekrana sığacak şekilde ölçeklenir; boşluklar masa renginde (`#24384A`) kalır.
@@ -101,24 +101,25 @@ TypeScript + Vite ile 4 kişilik, Türkçe, sabit `1280×720` ölçeklenen gerç
     - Maçta zaten oturan biri ikinci bir koltuğu alamaz. Devralma maçı botlu yapmaz.
     - Baştan bota ait koltuklarda sonradan oturan oynar ancak o maç istatistiğine yazılmaz. Uygun koltuk yoksa yeni gelen `"masa dolu"` mesajı görür.
 21a. **Aşama 4 Zorunlu Dayanıklılık Testleri:** Yürütücünün hamle ortasında düşmesi, aynı anda iki kişinin düşmesi, 3 kişinin düşüp dönmesi, iki yürütücü oluşma ihtimali ve bozuk kopya kurtarma senaryoları test edilmelidir.
-22. Botların adında "Bot" yazar ve hamleleri 1-2 saniye beklemelidir.
+22. Kalıcı botların özel karakter adları vardır: **`Polat Perimdar`**, **`Joker Ziya`**, **`Gösterge Necmi`** (sabit kalıcı `playerId`, arayüzde `BOT` etiketi, 1–2 saniye hamle gecikmesi). Geçici kopma botları `"Bot (AsılAd)"` biçiminde gösterilir. Kalıcı 3 bot karakteri `Kapışma` sıralamasında gerçek karakterler olarak yer alır.
 
 ### D. Kural Yapılandırması, Sıralama ve Kayıt
-23. Hiçbir ceza, ödül, çarpan veya baraj koda gömülmez; hepsi tek bir `RuleConfig`'den gelir (`mode: "101"`). Standart ayar tek dosyada sabit durur: önceki maddelerdeki değerler, 5 el, `12-13-1` açık, çift işleme açık, katlamalı açık, yandan alınan taş 10 kat/20 kat cezası açık, üç ceza türü `101`.
-24. Ayar ekranı: Odayı kuran maçtan önce kuralları ve puanları değiştirebilir (ilk seri/çift açış barajları ayar ekranında yoktur, 101 / 5 sabit kalır; tüm sayısal alanlar ve cezalar elle yazılmadan `"-"`/`"+"` düğmeleriyle değişir — puanlar/cezalar 101'er, el sayısı ve çarpanlar 1'er), adla kaydedip JSON olarak dışa/içe aktarabilir, standarda dönebilir. Ayarlar lobide herkese görünür, oyun başlayınca kilitlenir. **Sıralama içi / dışı ayrımı yoktur:** kural ayarları ne olursa olsun her maç sıralamaya dahil olur; kullanılan ayarlar maç kaydında saklanır.
-25. Sıralama kalıcıdır; lig, sezon veya sıfırlama yoktur ve yalnızca 101 Okey içindir. 4 insanla başlayan her maç ana sıralamaya girer. Başlangıçta bot bulunan maçlar ayrı `"Botlara karşı"` sekmesinde aynı istatistiklerle tutulur, botlar listelenmez.
-26. Bireysel net puan (101 Okey, artı her zaman iyi):
-    - **101 eşsiz:** `diğer üç oyuncunun puan ortalaması - kendi puanı`
-    - **101 eşli:** `iki rakibin puan ortalaması - kendi puanı`
-27. Eşli oyunda herkesin puanı ve cezası kendine yazılır. Takım puanı iki eşin puanının, takım net puanı da net puanlarının toplamıdır (ayrı hesap yazılmaz). Biri bitince eşinin o eldeki taş puanı `0`'dır, cezaları kalır. Takım tablosu yalnızca o ikilinin eş olduğu maçları toplar. `Ali+Ayşe` ile `Ayşe+Ali` aynı takımdır.
-28. Yarıda çıkanın yerine (çoğunluk isterse) bot geçer, maç tamamlanır ve (Madde 21'deki (a) seçeneğiyle devralınmadıysa) sonuç çıkana yazılır; maç bitmeden dönerse devam eder. Devralma maçı botlu yapmaz. Baştan botlu maça sonradan giren kişi oynayabilir ama o maç onun istatistiğine yazılmaz.
-29. Leaderboard (yalnızca 101 Okey): bireysel ve takım tabloları. Bireysel tabloda eşli ve eşsiz maçlar tek tabloda toplanır ve `"Tümü / Eşsiz / Eşli"` filtresi bulunur (varsayılan: `"Tümü"`). Varsayılan sıralama toplam net puan, isteğe bağlı maç başına ortalama. Ayrıca maç, galibiyet, kazanma yüzdesi, en iyi ve en kötü maç, son 5 maç, bitiş türleri, yenen ceza gösterilir.
-30. Karşılaşma ekranı: İki oyuncu veya iki takım seçilince aralarındaki 101 Okey galibiyet ve toplam puan farkı gösterilir. Eş oldukları maçlar oyuncu karşılaşmasına girmez.
-31. Grafik: Maç maç toplam net puan (101 Okey). Çizgiler renkle birlikte ad etiketi ve çizgi stiliyle de ayrılır.
-32. Kayıt: İlk girişte ad seçilir, kalıcı `playerId` üretilir, profil dışa/içe aktarılabilir. Biten her maç benzersiz kimlik, tarih, `mode: "101"`, ayarlar, oyuncular, takımlar, el el puanlar ve cezalarla IndexedDB'ye yazılır. Oyuncular bağlanınca kayıtlar maç kimliğine göre çift oluşmadan birleştirilir. JSON yedek alma/yükleme vardır. GitHub API veya token kullanılmaz.
+23. Hiçbir ceza, ödül, çarpan veya baraj koda gömülmez; hepsi tek bir `RuleConfig`'den gelir (`mode: "101"`). Standart ayar tek dosyada sabit durur: önceki maddelerdeki değerler, 5 el, `ranked: true` (`Kapışma`), `12-13-1` açık, çift işleme açık, katlamalı açık, yandan alınan taş 10 kat/20 kat cezası açık, üç ceza türü `101`.
+24. Ayar ekranı ve `Kapışma` / `Isınma` modları: Odayı kuran maçtan önce kuralları ve puanları değiştirebilir (ilk seri/çift açış barajları ayar ekranında yoktur, 101 / 5 sabit kalır; tüm sayısal alanlar ve cezalar elle yazılmadan `"-"`/`"+"` düğmeleriyle değişir — puanlar/cezalar 101'er, el sayısı ve çarpanlar 1'er), adla kaydedip JSON olarak dışa/içe aktarabilir, standarda dönebilir. Ayarlar lobide herkese görünür, oyun başlayınca kilitlenir. **Otomatik `"Sıralama dışı"` kavramı yoktur:** kural veya puan değiştirmek maçı sıralama dışı yapmaz. Bunun yerine maç öncesi elle seçilen **`Kapışma`** (sıralamaya dahil, varsayılan `ranked: true`) ve **`Isınma`** (sıralamasız, `ranked: false`) modları bulunur. Çevrimdışı iken (`!navigator.onLine`) `Kapışma` seçilemez (`"Kapışma için internet bağlantısı gerekir"` uyarısı verir, `Isınma` seçili kalır).
+25. Sıralama kalıcıdır; lig, sezon veya sıfırlama yoktur ve yalnızca 101 Okey `Kapışma` maçlarını toplar. Maç spamlama avantajını engellemek için sıralama **maç başı ortalama puana** göre yapılır; bu nedenle 1v3 bot dahil tüm `Kapışma` maçları tek ana sıralamada toplanır ve 3 bot karakteri (`Polat Perimdar`, `Joker Ziya`, `Gösterge Necmi`) de sıralamada gerçek karakterler olarak listelenir. Baştan bot koltuğunu sonradan devralan insanın o maçı kendi istatistiğine yazılmaz (`excludeFromStats: true`).
+26. Puanlama yönü (**az puan daha iyi / fewer is better**, oyuncular arası çıkarma/toplama yok):
+    - Her oyuncunun her `Kapışma` maçındaki puanı kendi gerçek 101 Okey maç puanıdır (`totalScore`).
+    - **Ana sıralama ölçütü:** **Ortalama Puan** = `Toplam Puan / Toplam Maç` (en düşük / en eksi ortalama **1. sırada**). Örnek: `Ben: -101 toplam | 1 maç | -101 ort.` > `Sen: 400 toplam | 2 maç | 200 ort.`
+    - Toplam puan ve toplam maç ayrıca gösterilir.
+27. Eşli oyunda herkesin puanı ve cezası kendine yazılır. Takım puanı iki eşin puanının toplamıdır (`pA + pB`); takım tablosunda **takım ortalama puanı** (`Takım Toplam Puan / Takım Maç`) ile artan (en düşük 1. sırada) sıralanır. Biri bitince eşinin o eldeki taş puanı `0`'dır, cezaları kalır. Takım tablosu yalnızca o ikilinin eş olduğu maçları toplar. `Ali+Ayşe` ile `Ayşe+Ali` aynı takımdır.
+28. Yarıda çıkanın yerine (çoğunluk isterse) geçici bot geçer, maç tamamlanır ve (Madde 21'deki (a) seçeneğiyle devralınmadıysa) sonuç çıkana yazılır; maç bitmeden dönerse devam eder. Baştan botlu koltuğa sonradan oturan insan oynayabilir ama o maç onun istatistiğine yazılmaz (`excludeFromStats: true`).
+29. Sıralama (Leaderboard — yalnızca `Kapışma` 101 Okey maçları): **Bireysel** ve **Takım** tabloları. Bireysel tabloda eşli ve eşsiz maçlar tek tabloda toplanır ve `"Tümü / Eşsiz / Eşli"` filtresi bulunur (varsayılan: `"Tümü"`). Varsayılan sıralama **Ortalama Puan** (az olan iyi), isteğe bağlı **Toplam Puan** (az olan iyi) veya **Kazanma Yüzdesi**. Ayrıca toplam puan, toplam maç, galibiyet, kazanma yüzdesi, en iyi maç (en düşük puan), en kötü maç (en yüksek puan), son 5 maç, bitiş türleri ve yenen ceza gösterilir.
+30. Karşılaşma ekranı: İki oyuncu veya iki takım seçilince aralarındaki `Kapışma` 101 Okey galibiyet, ortalama puan ve toplam puan farkı gösterilir. Eş oldukları maçlar oyuncu karşılaşmasına girmez.
+31. Grafik: Maç maç **ortalama puan** (isteğe bağlı toplam puan) gidişi (düşük/iyi puan yukarıda). Çizgiler renk körü uyumlu paletin yanında farklı çizgi stili, nokta şekli ve ad etiketiyle de ayrılır.
+32. Kayıt ve Bütünlük: İlk girişte ad seçilir, kalıcı `playerId` üretilir, profil dışa/içe aktarılabilir. Biten her maç benzersiz kimlik (`matchId`), tarih, `mode: "101"`, ayarlar, oyuncular, takımlar, el el puanlar, cezalar ve **SHA-256 `recordHash`** ile IndexedDB'ye yazılır. Yalnızca SHA-256 özeti ve el-toplam matematiği tutan kayıtlar kabul edilir. Oyuncular bağlanınca kayıtlar `matchId` bazında yalnızca eklemeli (union-only) olarak çift oluşmadan birleştirilir; yerelde sağlam kayıt asla ezilmez, bozuk kayıt varsa sağlam kopyayla onarılır. JSON yedek alma/yükleme vardır. GitHub API veya token kullanılmaz.
 33. Aşamalar:
     1. Ortak taş mantığı + `RuleConfig` + maç sonucu tipi (arayüzden bağımsız, testleriyle)
     2. 101 Okey kuralları ve puanlama (arayüzden bağımsız, testleriyle)
     3. 101 Okey arayüz + ayar ekranı + botlar (tek cihazda 1 insan + 3 bot)
     4. 101 Okey çok oyunculu bağlantı (PeerJS eşler arası ağ + yürütücü + kopyalama + mola/oylama/koltuk devralma) + maç kaydı (`mode: "101"`, IndexedDB & P2P senkronizasyon)
-    5. 101 Okey leaderboard (bireysel + takım + `"Botlara karşı"` sekmesi), karşılaşma ekranı ve net puan grafiği
+    5. `colokey101` sıralama (bireysel + takım, ortalama puan / fewer is better, `Kapışma`/`Isınma`, 3 özel bot karakteri), karşılaşma ekranı, puan grafiği, P2P kayıt bütünlük sertleştirmesi ve PWA + GitHub Pages dağıtımı

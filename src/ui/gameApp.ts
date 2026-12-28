@@ -1,9 +1,10 @@
 import { chooseOkey101BotAction, extractOkey101BotView } from '../ai';
-import { RuleConfig } from '../config/ruleConfig';
+import { BOT_CHARACTERS, RuleConfig } from '../config';
 import { OkeySpec, Tile } from '../core/types';
 import { buildMatchRecord } from '../match/scoring';
 import {
   MatchParticipantInput,
+  MatchRecord,
   SEATS,
   SeatIndex,
   TEAM_SEAT_PAIRS,
@@ -67,6 +68,7 @@ import {
 } from './settingsStore';
 import { playTurnChime } from './sound';
 import { StageController, createFixedStage } from './stage';
+import { createInitialStatsModalState, renderStatsModal } from './statsModal';
 import { computeAutoFitTileSize } from './tableLayout';
 import { createTileElement } from './tileView';
 
@@ -88,7 +90,8 @@ type ActiveModal =
   | 'settings'
   | 'confirm-exit'
   | 'profile'
-  | 'first-name';
+  | 'first-name'
+  | 'stats';
 
 interface AmbiguousLayoffState {
   readonly meldId: number;
@@ -137,14 +140,20 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
   const matchStore: MatchRecordRepository = createDefaultMatchStore();
   const snapshotStore = new LocalRoomSnapshotStore();
   let savedMatchCount = 0;
+  let cachedMatchRecords: MatchRecord[] = [];
+  const statsModalState = createInitialStatsModalState();
+
+  const isOffline = (): boolean =>
+    typeof navigator !== 'undefined' && navigator.onLine === false;
 
   const refreshMatchCount = (): void => {
     void matchStore
-      .countMatches()
-      .then((cnt) => {
-        if (cnt !== savedMatchCount) {
-          savedMatchCount = cnt;
-          if (screen === 'lobby' || activeModal === 'profile') {
+      .getAllMatchRecords()
+      .then((list) => {
+        cachedMatchRecords = list;
+        if (list.length !== savedMatchCount || activeModal === 'stats') {
+          savedMatchCount = list.length;
+          if (screen === 'lobby' || activeModal === 'profile' || activeModal === 'stats') {
             render();
           }
         }
@@ -154,6 +163,12 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
       });
   };
   refreshMatchCount();
+
+  const openStatsModal = (): void => {
+    activeModal = 'stats';
+    render();
+    refreshMatchCount();
+  };
 
   // Tek cihaz vs çok oyunculu durum
   let screen: 'lobby' | 'game' = 'lobby';
@@ -254,7 +269,7 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
       return rs.seats[seat].activeDisplayName;
     }
     if (seat === 0) return profile.displayName || 'Sen';
-    return `Bot ${seat}`;
+    return BOT_CHARACTERS[seat - 1]?.displayName ?? `Bot ${seat}`;
   };
 
   const showNotice = (msg: string): void => {
@@ -561,27 +576,27 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
       },
       {
         seat: 1,
-        creditedPlayerId: 'bot-1',
-        creditedDisplayName: 'Bot 1',
+        creditedPlayerId: BOT_CHARACTERS[0].playerId,
+        creditedDisplayName: BOT_CHARACTERS[0].displayName,
         isBot: true,
         startedAsBot: true,
-        excludeFromStats: true,
+        excludeFromStats: false,
       },
       {
         seat: 2,
-        creditedPlayerId: 'bot-2',
-        creditedDisplayName: 'Bot 2',
+        creditedPlayerId: BOT_CHARACTERS[1].playerId,
+        creditedDisplayName: BOT_CHARACTERS[1].displayName,
         isBot: true,
         startedAsBot: true,
-        excludeFromStats: true,
+        excludeFromStats: false,
       },
       {
         seat: 3,
-        creditedPlayerId: 'bot-3',
-        creditedDisplayName: 'Bot 3',
+        creditedPlayerId: BOT_CHARACTERS[2].playerId,
+        creditedDisplayName: BOT_CHARACTERS[2].displayName,
         isBot: true,
         startedAsBot: true,
-        excludeFromStats: true,
+        excludeFromStats: false,
       },
     ];
 
@@ -652,10 +667,19 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
     menuOpen = false;
     votesOpen = false;
 
+    const effectiveConfig: RuleConfig = isOffline()
+      ? { ...config, okey101: { ...config.okey101, ranked: false } }
+      : config;
+
     soloMatch = createOkey101Match({
-      config,
+      config: effectiveConfig,
       dealerSeat: randomDealer,
-      seatPlayerIds: [profile.playerId, 'bot-1', 'bot-2', 'bot-3'],
+      seatPlayerIds: [
+        profile.playerId,
+        BOT_CHARACTERS[0].playerId,
+        BOT_CHARACTERS[1].playerId,
+        BOT_CHARACTERS[2].playerId,
+      ],
     });
 
     screen = 'game';
@@ -1035,10 +1059,17 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
   const handlePageHide = (): void => {
     roomNode?.notifyVisibilityHidden();
   };
+  const handleConnectivityChange = (): void => {
+    if (screen === 'lobby' || activeModal === 'settings') {
+      render();
+    }
+  };
   if (typeof document.addEventListener === 'function') {
     document.addEventListener('visibilitychange', handleVisibilityChange);
   }
   window.addEventListener('pagehide', handlePageHide);
+  window.addEventListener('online', handleConnectivityChange);
+  window.addEventListener('offline', handleConnectivityChange);
 
   // --- POINTER EVENTS SÜRÜKLEME (ÖLÇEKLİ SAHNEDE DOĞRU KONUM) ---
   const findSlotIndexAtPoint = (clientX: number, clientY: number): number | null => {
@@ -2076,6 +2107,9 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
       activeModal = 'scores';
       render();
     });
+    addItem('Sıralama', 'colokey101', () => {
+      openStatsModal();
+    });
     addItem('Açılan perler', 'Panel', () => {
       meldPanelSeat = pSeats.bottom;
       render();
@@ -2153,6 +2187,13 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
     limitEl.className = 'table-center__limit';
     limitEl.textContent = `Açma ${reqPts} · Çift ${reqPairs}`;
     center.appendChild(limitEl);
+
+    if (!activeCfg.okey101.ranked) {
+      const warmup = document.createElement('div');
+      warmup.className = 'table-center__unranked';
+      warmup.textContent = 'Isınma';
+      center.appendChild(warmup);
+    }
 
     felt.appendChild(center);
 
@@ -2831,7 +2872,7 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
     card.className = 'modal-card modal-card--narrow';
     card.innerHTML = `
       <div class="modal-card__head">
-        <h2 class="modal-card__title">101 Okey'e Hoş Geldin</h2>
+        <h2 class="modal-card__title">colokey101'e Hoş Geldin</h2>
       </div>
       <div class="takeover-note">
         Kalıcı oyuncu kimliğin oluşturuldu. Masada görünecek adını seç veya mevcut profilini içe aktar:
@@ -2969,7 +3010,7 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
     expProfBtn.className = 'btn';
     expProfBtn.textContent = 'Profil Dışa Aktar';
     expProfBtn.addEventListener('click', () => {
-      downloadJsonFile('okey-101-profil.json', serializePlayerProfile(profile));
+      downloadJsonFile('colokey101-profil.json', serializePlayerProfile(profile));
       showNotice('Profil JSON dosyası indirildi.');
     });
 
@@ -3005,7 +3046,7 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
     expBackupBtn.addEventListener('click', () => {
       void matchStore.getAllMatchRecords().then((records) => {
         downloadJsonFile(
-          'okey-101-yedek.json',
+          'colokey101-yedek.json',
           exportFullBackupJson(profile, records),
         );
         showNotice(`${records.length} maçlık JSON yedeği indirildi.`);
@@ -3066,6 +3107,18 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
       return renderProfileModal();
     }
 
+    if (activeModal === 'stats') {
+      return renderStatsModal({
+        records: cachedMatchRecords,
+        state: statsModalState,
+        onStateChange: () => render(),
+        onClose: () => {
+          activeModal = null;
+          render();
+        },
+      });
+    }
+
     if (activeModal === 'settings') {
       const rs = getRoomState();
       const locked =
@@ -3076,6 +3129,7 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
         config: getActiveConfig(),
         prefs,
         locked,
+        isOffline: isOffline(),
         onConfigChange: (next) => {
           config = next;
           saveLastRuleConfig(config);
@@ -3363,6 +3417,7 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
           prefs,
           profile,
           savedMatchCount,
+          isOffline: isOffline(),
           roomState: getRoomState(),
           connectingRoomCode,
           connectedPeerCount: roomNode?.getConnectedPeerCount() ?? 0,
@@ -3388,10 +3443,35 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
               render();
             }
           },
+          onToggleRanked: (ranked: boolean) => {
+            if (ranked && isOffline()) {
+              showNotice('Kapışma için internet bağlantısı gerekir.');
+              const offlineCfg: RuleConfig = {
+                ...getActiveConfig(),
+                okey101: { ...getActiveConfig().okey101, ranked: false },
+              };
+              config = offlineCfg;
+              saveLastRuleConfig(config);
+              render();
+              return;
+            }
+            const nextCfg: RuleConfig = {
+              ...getActiveConfig(),
+              okey101: { ...getActiveConfig().okey101, ranked },
+            };
+            config = nextCfg;
+            saveLastRuleConfig(config);
+            if (roomNode) {
+              void roomNode.submitCommand({ type: 'update_config', config: nextCfg });
+            } else {
+              render();
+            }
+          },
           onOpenSettings: () => {
             activeModal = 'settings';
             render();
           },
+          onOpenStatsModal: openStatsModal,
           onOpenProfileModal: () => {
             refreshMatchCount();
             activeModal = 'profile';
@@ -3486,6 +3566,8 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     }
     window.removeEventListener('pagehide', handlePageHide);
+    window.removeEventListener('online', handleConnectivityChange);
+    window.removeEventListener('offline', handleConnectivityChange);
     window.removeEventListener('pointermove', handleGlobalPointerMove);
     window.removeEventListener('pointerup', handleGlobalPointerUp);
     window.removeEventListener('pointercancel', handleGlobalPointerCancel);

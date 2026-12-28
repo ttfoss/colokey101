@@ -1,3 +1,4 @@
+import { BOT_CHARACTERS } from '../config/bots';
 import { RuleConfig } from '../config/ruleConfig';
 import { SeatIndex, TEAM_SEAT_PAIRS } from '../match/types';
 import {
@@ -14,6 +15,7 @@ export interface RenderLobbyParams {
   readonly prefs: UiPreferences;
   readonly profile: PlayerProfile;
   readonly savedMatchCount: number;
+  readonly isOffline: boolean;
   readonly roomState: RoomState | null;
   readonly connectingRoomCode: string | null;
   readonly connectedPeerCount: number;
@@ -22,7 +24,9 @@ export interface RenderLobbyParams {
   readonly eligibleTakeoverSeats: readonly SeatSlotState[];
   readonly onPlayerNameChange: (name: string) => void;
   readonly onTogglePaired: (paired: boolean) => void;
+  readonly onToggleRanked: (ranked: boolean) => void;
   readonly onOpenSettings: () => void;
+  readonly onOpenStatsModal: () => void;
   readonly onOpenProfileModal: () => void;
   readonly onStartSoloGame: () => void;
   readonly onCreateRoom: () => void;
@@ -41,11 +45,13 @@ export interface RenderLobbyParams {
 function buildRulesSummaryItems(
   config: RuleConfig,
   prefs: UiPreferences,
+  effectiveRanked: boolean,
 ): string[] {
   const isPaired = config.okey101.paired;
   const fmtPen = (v: number) =>
     !config.okey101.penaltiesEnabled || v <= 0 ? 'Kapalı' : `+${v}`;
   return [
+    `Maç türü: ${effectiveRanked ? 'Kapışma (Sıralamaya dahil)' : 'Isınma (Sıralamasız)'}`,
     `El sayısı: ${config.okey101.totalHands} el (${isPaired ? 'Eşli' : 'Eşsiz'})`,
     `Açış barajı: ${config.okey101.minOpenPoints} puan / ${config.okey101.minOpenPairs} çift · Katlamalı: ${config.okey101.katlamali ? 'Açık' : 'Kapalı'}`,
     `12-13-1 serisi: ${config.okey101.allowWrap12131 ? 'Açık' : 'Kapalı'} · Çift işleme: ${config.okey101.pairLayoffEnabled ? 'Açık' : 'Kapalı'}`,
@@ -59,12 +65,41 @@ function teamLabelForSeat(seat: SeatIndex, paired: boolean): string {
   return seat === 0 || seat === 2 ? 'Takım 1' : 'Takım 2';
 }
 
+function renderModeSwitch(
+  effectiveRanked: boolean,
+  disabled: boolean,
+  isOffline: boolean,
+  onToggleRanked: (ranked: boolean) => void,
+): HTMLElement {
+  const wrap = document.createElement('div');
+  wrap.className = 'mode-switch';
+
+  const kapismaBtn = document.createElement('button');
+  kapismaBtn.type = 'button';
+  kapismaBtn.className = `btn btn--sm${effectiveRanked ? ' btn--primary' : ''}`;
+  kapismaBtn.textContent = isOffline ? 'Kapışma (İnternet gerekir)' : 'Kapışma';
+  kapismaBtn.disabled = disabled;
+  kapismaBtn.addEventListener('click', () => onToggleRanked(true));
+
+  const isinmaBtn = document.createElement('button');
+  isinmaBtn.type = 'button';
+  isinmaBtn.className = `btn btn--sm${!effectiveRanked ? ' btn--primary' : ''}`;
+  isinmaBtn.textContent = 'Isınma';
+  isinmaBtn.disabled = disabled;
+  isinmaBtn.addEventListener('click', () => onToggleRanked(false));
+
+  wrap.appendChild(kapismaBtn);
+  wrap.appendChild(isinmaBtn);
+  return wrap;
+}
+
 export function renderLobbyView(params: RenderLobbyParams): HTMLDivElement {
   const {
     config,
     prefs,
     profile,
     savedMatchCount,
+    isOffline,
     roomState,
     connectingRoomCode,
     connectedPeerCount,
@@ -73,7 +108,9 @@ export function renderLobbyView(params: RenderLobbyParams): HTMLDivElement {
     eligibleTakeoverSeats,
     onPlayerNameChange,
     onTogglePaired,
+    onToggleRanked,
     onOpenSettings,
+    onOpenStatsModal,
     onOpenProfileModal,
     onStartSoloGame,
     onCreateRoom,
@@ -97,7 +134,7 @@ export function renderLobbyView(params: RenderLobbyParams): HTMLDivElement {
     panel.innerHTML = `
       <div class="lobby-head">
         <div>
-          <h1 class="lobby-title">101 Okey · Oda ${connectingRoomCode}</h1>
+          <h1 class="lobby-title">colokey101 · Oda ${connectingRoomCode}</h1>
           <div class="lobby-sub">Eşler arası bağlantı kuruluyor…</div>
         </div>
       </div>
@@ -141,7 +178,7 @@ export function renderLobbyView(params: RenderLobbyParams): HTMLDivElement {
     head.className = 'lobby-head';
     head.innerHTML = `
       <div>
-        <h1 class="lobby-title">101 Okey · Oda ${roomState.roomCode}</h1>
+        <h1 class="lobby-title">colokey101 · Oda ${roomState.roomCode}</h1>
         <div class="lobby-sub">Oyun devam ediyor · Bağlı cihaz: ${connectedPeerCount + 1}</div>
       </div>
     `;
@@ -156,9 +193,12 @@ export function renderLobbyView(params: RenderLobbyParams): HTMLDivElement {
       const isPaired = roomState.config.okey101.paired;
       let pairInfo = '';
       if (isPaired) {
-        const pairTuple = TEAM_SEAT_PAIRS.find(([a, b]) => a === myApprovedReq.seat || b === myApprovedReq.seat);
+        const pairTuple = TEAM_SEAT_PAIRS.find(
+          ([a, b]) => a === myApprovedReq.seat || b === myApprovedReq.seat,
+        );
         if (pairTuple) {
-          const partnerIdx = pairTuple[0] === myApprovedReq.seat ? pairTuple[1] : pairTuple[0];
+          const partnerIdx =
+            pairTuple[0] === myApprovedReq.seat ? pairTuple[1] : pairTuple[0];
           const partnerName = roomState.seats[partnerIdx].creditedDisplayName;
           const teamScore =
             (roomState.match?.scores[pairTuple[0]] ?? 0) +
@@ -268,6 +308,7 @@ export function renderLobbyView(params: RenderLobbyParams): HTMLDivElement {
   // --- 3) ÇOK OYUNCULU ODA LOBİSİ ---
   if (roomState && roomState.phase === 'lobby') {
     const activeConfig = roomState.config;
+    const effectiveRanked = !isOffline && activeConfig.okey101.ranked;
     const isPaired = activeConfig.okey101.paired;
     const isCreator = roomState.creatorPlayerId === profile.playerId;
     const mySlot = mySeat !== null ? roomState.seats[mySeat] : null;
@@ -276,10 +317,15 @@ export function renderLobbyView(params: RenderLobbyParams): HTMLDivElement {
     head.className = 'lobby-head';
     head.innerHTML = `
       <div>
-        <h1 class="lobby-title">101 Okey · Oda ${roomState.roomCode}</h1>
+        <h1 class="lobby-title">colokey101 · Oda ${roomState.roomCode}</h1>
         <div class="lobby-sub">
-          Bağlı cihaz: ${connectedPeerCount + 1} · Herkes "Hazır" deyince oyun başlar, boş koltuklara bot oturur
+          Bağlı cihaz: ${connectedPeerCount + 1} · Herkes "Hazır" deyince oyun başlar, boş koltuklara botlar oturur
         </div>
+      </div>
+      <div class="lobby-head__right">
+        <span class="rule-badge ${effectiveRanked ? 'rule-badge--std' : 'rule-badge--unranked'}">
+          ${effectiveRanked ? 'Kapışma' : 'Isınma'}
+        </span>
       </div>
     `;
     panel.appendChild(head);
@@ -308,6 +354,7 @@ export function renderLobbyView(params: RenderLobbyParams): HTMLDivElement {
     const seatsList = document.createElement('div');
     seatsList.className = 'lobby-seats';
 
+    let emptyBotPreviewIdx = 0;
     for (const s of roomState.seats) {
       const row = document.createElement('div');
       row.className = 'lobby-seat-row';
@@ -323,9 +370,11 @@ export function renderLobbyView(params: RenderLobbyParams): HTMLDivElement {
           </span>
         `;
       } else {
+        const previewBot = BOT_CHARACTERS[emptyBotPreviewIdx % BOT_CHARACTERS.length]!;
+        emptyBotPreviewIdx++;
         row.innerHTML = `
           <span>${s.seat + 1}. Koltuk${team ? ` · ${team}` : ''}</span>
-          <small>Boş (Bot oturacak)</small>
+          <small>Boş (${previewBot.displayName} <span class="bot-tag">BOT</span>)</small>
         `;
         if (mySeat !== null) {
           const sitBtn = document.createElement('button');
@@ -355,13 +404,20 @@ export function renderLobbyView(params: RenderLobbyParams): HTMLDivElement {
     pairToggle.appendChild(sp);
     seatsBox.appendChild(pairToggle);
 
-    // Sağ: Kurallar Özeti (herkese görünür)
+    // Sağ: Kurallar Özeti + Kapışma/Isınma seçimi
     const summaryBox = document.createElement('div');
     summaryBox.className = 'lobby-box';
     summaryBox.innerHTML = `<div class="lobby-box__title">Aktif Masa Ayarları</div>`;
+    summaryBox.appendChild(
+      renderModeSwitch(effectiveRanked, !isCreator, isOffline, onToggleRanked),
+    );
     const summaryList = document.createElement('ul');
     summaryList.className = 'lobby-summary-list';
-    summaryList.innerHTML = buildRulesSummaryItems(activeConfig, prefs)
+    summaryList.innerHTML = buildRulesSummaryItems(
+      activeConfig,
+      prefs,
+      effectiveRanked,
+    )
       .map((t) => `<li>${t}</li>`)
       .join('');
     summaryBox.appendChild(summaryList);
@@ -409,24 +465,38 @@ export function renderLobbyView(params: RenderLobbyParams): HTMLDivElement {
   }
 
   // --- 4) ANA LOBİ (TEK CİHAZ + ODA KUR / ODAYA KATIL) ---
+  const effectiveRanked = !isOffline && config.okey101.ranked;
   const isPaired = config.okey101.paired;
 
   const head = document.createElement('div');
   head.className = 'lobby-head';
   head.innerHTML = `
     <div>
-      <h1 class="lobby-title">101 Okey</h1>
-      <div class="lobby-sub">21/22 taş · ${config.okey101.totalHands} el · Kayıtlı maç: ${savedMatchCount}</div>
+      <h1 class="lobby-title">colokey101</h1>
+      <div class="lobby-sub">21/22 taş · ${config.okey101.totalHands} el · Kayıtlı maç: ${savedMatchCount}${isOffline ? ' · Çevrimdışı (Isınma)' : ''}</div>
     </div>
-    <div class="lobby-head__right"></div>
+    <div class="lobby-head__right">
+      <span class="rule-badge ${effectiveRanked ? 'rule-badge--std' : 'rule-badge--unranked'}">
+        ${effectiveRanked ? 'Kapışma' : 'Isınma'}
+      </span>
+    </div>
   `;
+
+  const headRight = head.querySelector('.lobby-head__right');
+
+  const statsBtn = document.createElement('button');
+  statsBtn.type = 'button';
+  statsBtn.className = 'btn btn--sm btn--primary';
+  statsBtn.textContent = 'Sıralama';
+  statsBtn.addEventListener('click', onOpenStatsModal);
+  headRight?.appendChild(statsBtn);
 
   const profileBtn = document.createElement('button');
   profileBtn.type = 'button';
   profileBtn.className = 'btn btn--sm';
   profileBtn.textContent = 'Profil & Yedek';
   profileBtn.addEventListener('click', onOpenProfileModal);
-  head.querySelector('.lobby-head__right')?.appendChild(profileBtn);
+  headRight?.appendChild(profileBtn);
   panel.appendChild(head);
 
   const bodyGrid = document.createElement('div');
@@ -435,7 +505,7 @@ export function renderLobbyView(params: RenderLobbyParams): HTMLDivElement {
   // Sol: Oyuncu adı & Koltuklar
   const seatsBox = document.createElement('div');
   seatsBox.className = 'lobby-box';
-  seatsBox.innerHTML = `<div class="lobby-box__title">Oyuncu ve Koltuklar</div>`;
+  seatsBox.innerHTML = `<div class="lobby-box__title">Oyuncu ve Masa</div>`;
 
   const nameRow = document.createElement('label');
   nameRow.className = 'lobby-name-row';
@@ -455,17 +525,37 @@ export function renderLobbyView(params: RenderLobbyParams): HTMLDivElement {
   const seatsList = document.createElement('div');
   seatsList.className = 'lobby-seats';
   const seatEntries = [
-    { label: 'Alt (Sen)', name: profile.displayName, team: isPaired ? 'Takım A' : '' },
-    { label: 'Sağ', name: 'Bot 1', team: isPaired ? 'Takım B' : '' },
-    { label: 'Karşı', name: 'Bot 2', team: isPaired ? 'Takım A (Eşin)' : '' },
-    { label: 'Sol', name: 'Bot 3', team: isPaired ? 'Takım B' : '' },
+    {
+      label: 'Alt (Sen)',
+      name: profile.displayName,
+      isBot: false,
+      team: isPaired ? 'Takım A' : '',
+    },
+    {
+      label: 'Sağ',
+      name: BOT_CHARACTERS[0].displayName,
+      isBot: true,
+      team: isPaired ? 'Takım B' : '',
+    },
+    {
+      label: 'Karşı',
+      name: BOT_CHARACTERS[1].displayName,
+      isBot: true,
+      team: isPaired ? 'Takım A (Eşin)' : '',
+    },
+    {
+      label: 'Sol',
+      name: BOT_CHARACTERS[2].displayName,
+      isBot: true,
+      team: isPaired ? 'Takım B' : '',
+    },
   ];
   for (const s of seatEntries) {
     const row = document.createElement('div');
     row.className = 'lobby-seat-row';
     row.innerHTML = `
       <span>${s.label}</span>
-      <strong>${s.name}</strong>
+      <strong>${s.name}${s.isBot ? ' <span class="bot-tag">BOT</span>' : ''}</strong>
       ${s.team ? `<small>${s.team}</small>` : ''}
     `;
     seatsList.appendChild(row);
@@ -479,19 +569,22 @@ export function renderLobbyView(params: RenderLobbyParams): HTMLDivElement {
   cb.checked = isPaired;
   cb.addEventListener('change', () => onTogglePaired(cb.checked));
   const sp = document.createElement('span');
-  sp.textContent = 'Eşli 101 (Sen + Bot 2 vs Bot 1 + Bot 3)';
+  sp.textContent = `Eşli 101 (Sen + ${BOT_CHARACTERS[1].displayName} vs ${BOT_CHARACTERS[0].displayName} + ${BOT_CHARACTERS[2].displayName})`;
   pairToggle.appendChild(cb);
   pairToggle.appendChild(sp);
   seatsBox.appendChild(pairToggle);
 
-  // Sağ: Kurallar Özeti + Oda Katılımı
+  // Sağ: Kapışma/Isınma + Kurallar Özeti + Oda Katılımı
   const summaryBox = document.createElement('div');
   summaryBox.className = 'lobby-box';
-  summaryBox.innerHTML = `<div class="lobby-box__title">Aktif Masa Ayarları</div>`;
+  summaryBox.innerHTML = `<div class="lobby-box__title">Maç Modu ve Ayarlar</div>`;
+  summaryBox.appendChild(
+    renderModeSwitch(effectiveRanked, false, isOffline, onToggleRanked),
+  );
 
   const summaryList = document.createElement('ul');
   summaryList.className = 'lobby-summary-list';
-  summaryList.innerHTML = buildRulesSummaryItems(config, prefs)
+  summaryList.innerHTML = buildRulesSummaryItems(config, prefs, effectiveRanked)
     .map((t) => `<li>${t}</li>`)
     .join('');
   summaryBox.appendChild(summaryList);

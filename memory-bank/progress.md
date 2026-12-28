@@ -5,12 +5,12 @@
 - [x] **Aşama 2:** 101 Okey kuralları ve puanlama, testleriyle
 - [x] **Aşama 3:** 101 Okey arayüz + ayar ekranı + botlar (tek cihazda 1 insan + 3 bot) + oynanış/kural düzeltmeleri, testleriyle
 - [x] **Aşama 4:** 101 Okey çok oyunculu bağlantı (PeerJS eşler arası ağ + yürütücü + kopyalama) + maç kaydı (`mode: "101"`, IndexedDB & senkronizasyon)
-- [ ] **Aşama 5:** 101 Okey leaderboard (bireysel + takım + `"Botlara karşı"` sekmesi), karşılaşma ekranı ve net puan grafiği
+- [x] **Aşama 5:** `colokey101` sıralama (bireysel + takım, ortalama puan / fewer is better, `Kapışma`/`Isınma`, 3 özel bot karakteri), karşılaşma ekranı, puan grafiği, P2P kayıt bütünlük sertleştirmesi ve PWA + GitHub Pages dağıtımı
 
 ## Tamamlananlar
-- PeerJS tam eşler arası ağ, arka plan yürütücüsü + devir, SHA-256 + 106 taş bütünlük doğrulaması, 1 eş onaylı (ACK) kopyalama, split-brain koruması ve bozuk kopya kurtarma (tümü bozuksa önceki puanlarla el yeniden dağıtma) tamamlandı.
-- Kopma duraklatması (ekran kilidi/uygulama değişimi dahil), 60 sn sonra `"Botla devam"` çoğunluk oylaması, mola, koltuk devralma ((a)/(b) puan seçimi, eşli takım kredisi, baştan bot koltuğu istatistik dışı, `"Masa dolu"`), kalıcı profil (`playerId`), `IndexedDbMatchStore` (`mode: "101"`), JSON yedek ve P2P maç kaydı senkronizasyonu tamamlandı.
-- **Aşama 1–4 kapatıldı;** **9 test dosyasında 78 test** (Madde 21a zorunlu dayanıklılık testleri, 200 ellik bot testi ve sürükleme izolasyonu dahil) yeşil, `tsc --noEmit` ve `vite build` hatasız.
+- Tüm 5 aşama ve `colokey101` PWA + GitHub Pages dağıtım hazırlığı tamamlandı.
+- P2P kayıt deposu SHA-256 `recordHash`, el-toplam doğrulaması, in-flight tekilleştirme ve bozuk kayıt otomatik onarımı (self-heal) ile sertleştirildi.
+- **10 test dosyasında 84 test** yeşil, `tsc --noEmit` ve `vite build` (PWA varlıkları dahil) hatasız.
 
 ## Bilinen Sorunlar / Notlar
 - Node.js v22.14.0 kullanıcı dizinine (`~/.local/node/bin`) kuruldu.

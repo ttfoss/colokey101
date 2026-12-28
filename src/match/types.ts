@@ -95,6 +95,8 @@ export interface MatchRecord {
   readonly mode: GameMode;
   readonly paired: boolean;
   readonly config: RuleConfig;
+  /** true = Kapışma (sıralamaya dahil), false = Isınma (sıralamasız) */
+  readonly isRanked: boolean;
   /** Başlangıçta en az 1 bot koltuğu olan maç */
   readonly isBotMatch: boolean;
   readonly players: readonly [
@@ -105,4 +107,6 @@ export interface MatchRecord {
   ];
   readonly teams?: readonly [MatchTeamRecord, MatchTeamRecord];
   readonly hands: readonly HandRecord[];
+  /** SHA-256 içerik bütünlük mührü (bozuk/değişmiş kayıt tespiti) */
+  readonly recordHash?: string;
 }

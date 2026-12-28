@@ -1913,3 +1913,246 @@ body {
   grid-template-columns: 1fr 1fr;
   gap: 8px;
 }
+
+
+/* =========================================================
+   AŞAMA 5: SIRALAMA, KARŞILAŞMA, PUAN GRAFİĞİ, BOT & MOD SEÇİMİ
+   (Kırmızı/yeşil kullanılmaz; yüksek kontrast + simge + çizgi stili)
+   ========================================================= */
+.bot-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 5px;
+  margin-left: 5px;
+  border-radius: 4px;
+  background: rgba(242, 184, 75, 0.22);
+  border: 1px solid #f2b84b;
+  color: #f4ecdc;
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: 0.4px;
+  vertical-align: middle;
+}
+
+.mode-switch {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.modal-card--stats {
+  width: 1080px;
+  max-height: 650px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.stats-tabs {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.stats-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.stats-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.stats-btn-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.stats-hint {
+  font-size: 12.5px;
+  color: #cbd5df;
+}
+
+.stats-empty {
+  padding: 36px 18px;
+  border-radius: 10px;
+  background: rgba(16, 27, 37, 0.55);
+  border: 1px solid rgba(244, 236, 220, 0.16);
+  text-align: center;
+  font-size: 14px;
+  color: #cbd5df;
+}
+
+.stats-table-wrap {
+  overflow-x: auto;
+}
+
+.stats-table {
+  font-size: 13px;
+}
+
+.stats-table th,
+.stats-table td {
+  padding: 8px 8px;
+  white-space: nowrap;
+}
+
+.stats-avg-cell {
+  color: #5ba4f5;
+  font-size: 14px;
+}
+
+.stats-finishes-cell {
+  font-size: 11.5px;
+  color: #cbd5df;
+  max-width: 180px;
+  white-space: normal;
+}
+
+.recent-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.recent-badge {
+  width: 19px;
+  height: 19px;
+  border-radius: 5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 900;
+}
+
+.recent-badge--win {
+  background: #5ba4f5;
+  color: #0e1e2e;
+}
+
+.recent-badge--loss {
+  background: rgba(244, 236, 220, 0.12);
+  color: #cbd5df;
+}
+
+.h2h-pickers {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.h2h-pickers select {
+  flex: 1 1 0;
+}
+
+.h2h-vs {
+  font-size: 16px;
+  font-weight: 900;
+  color: #f2b84b;
+}
+
+.h2h-summary {
+  display: grid;
+  grid-template-columns: 1fr 1.1fr 1fr;
+  gap: 12px;
+}
+
+.h2h-card,
+.h2h-center {
+  border-radius: 10px;
+  background: rgba(16, 27, 37, 0.65);
+  border: 1px solid rgba(244, 236, 220, 0.2);
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  text-align: center;
+}
+
+.h2h-card__name {
+  font-size: 16px;
+  font-weight: 900;
+  color: #f4ecdc;
+}
+
+.h2h-card__wins {
+  font-size: 22px;
+  font-weight: 900;
+  color: #5ba4f5;
+}
+
+.h2h-card__meta {
+  font-size: 13px;
+  color: #cbd5df;
+}
+
+.h2h-center strong {
+  font-size: 16px;
+  color: #f4ecdc;
+}
+
+.h2h-center small {
+  font-size: 13px;
+  color: #f2b84b;
+  font-weight: 700;
+}
+
+.chart-legend-chips {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.chart-chip {
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(244, 236, 220, 0.35);
+  background: rgba(16, 27, 37, 0.72);
+  color: #f4ecdc;
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.chart-chip--off {
+  opacity: 0.4;
+}
+
+.stats-chart-wrap {
+  border-radius: 10px;
+  background: rgba(14, 24, 34, 0.78);
+  border: 1px solid rgba(244, 236, 220, 0.2);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.stats-chart-axis-hint {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #cbd5df;
+}
+
+.stats-svg {
+  width: 100%;
+  height: 310px;
+  display: block;
+}

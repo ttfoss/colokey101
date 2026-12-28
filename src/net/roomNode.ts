@@ -1,4 +1,5 @@
 import { chooseOkey101BotAction, extractOkey101BotView } from '../ai';
+import { getBotCharacter } from '../config/bots';
 import { RuleConfig, createStandardRuleConfig } from '../config/ruleConfig';
 import { Rng } from '../core/types';
 import { buildMatchRecord } from '../match/scoring';
@@ -129,20 +130,19 @@ function createHumanSeat(
   };
 }
 
-function createBotSeat(seat: SeatIndex): SeatSlotState {
-  const botId = `bot-${seat + 1}`;
-  const botName = `Bot ${seat + 1}`;
+function createBotSeat(seat: SeatIndex, botIndex: number): SeatSlotState {
+  const bot = getBotCharacter(botIndex);
   return {
     seat,
     controller: 'bot',
     activePlayerId: null,
-    activeDisplayName: botName,
+    activeDisplayName: bot.displayName,
     startedAsBot: true,
     originalPlayerId: null,
     originalDisplayName: null,
-    creditedPlayerId: botId,
-    creditedDisplayName: botName,
-    excludeFromStats: true,
+    creditedPlayerId: bot.playerId,
+    creditedDisplayName: bot.displayName,
+    excludeFromStats: false,
     connected: true,
     disconnectedAtMs: null,
     ready: true,
@@ -1276,6 +1276,7 @@ export class RoomNode {
       this.committedEnvelope = res.winner;
       this.pendingReceivedEnvelope = null;
       this.snapshotStore.save(this.roomCode, res.winner);
+      this.maybeSaveFinalMatchRecord(res.winner.roomState);
     }
 
     const st = this.getState();
@@ -1899,9 +1900,10 @@ export class RoomNode {
           };
         }
 
-        // Herkes hazır: boş koltuklara bot oturt ve 101 Okey maçını başlat!
+        // Herkes hazır: boş koltuklara 3 özel bot karakterini (Polat Perimdar, Joker Ziya, Gösterge Necmi) oturt
+        let botCursor = 0;
         const finalSeats = updatedSeats.map((s) =>
-          s.controller === 'empty' ? createBotSeat(s.seat) : s,
+          s.controller === 'empty' ? createBotSeat(s.seat, botCursor++) : s,
         ) as [SeatSlotState, SeatSlotState, SeatSlotState, SeatSlotState];
 
         const seatPlayerIds = finalSeats.map(
