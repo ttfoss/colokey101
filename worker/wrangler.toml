@@ -5,4 +5,4 @@ compatibility_date = "2025-02-01"
 [[d1_databases]]
 binding = "DB"
 database_name = "colokey101"
-database_id = "BURAYA_D1_DATABASE_ID_YAZ"
+database_id = "210c76fb-f36f-41fc-823d-8cc64d09b4ad"
