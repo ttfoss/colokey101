@@ -9,6 +9,7 @@ import {
   normalizeRoomCode,
 } from '../net';
 import { PlayerProfile } from '../storage';
+import { escapeHtml } from './html';
 import { UiPreferences } from './settingsStore';
 
 export interface RenderLobbyParams {
@@ -152,13 +153,15 @@ export function renderLobbyView(params: RenderLobbyParams): HTMLDivElement {
 
   // --- 1) ODAYA BAĞLANILIYOR DURUMU ---
   if (connectingRoomCode && !roomState) {
+    const safeRoomCode = escapeHtml(connectingRoomCode);
     const statusLine =
-      connectingStatusText ??
-      `Oda <strong>${connectingRoomCode}</strong> aranıyor. Odadaki cihazlara doğrudan bağlanılıyor…`;
+      connectingStatusText !== undefined && connectingStatusText !== null
+        ? escapeHtml(connectingStatusText)
+        : `Oda ${safeRoomCode} aranıyor. Odadaki cihazlara doğrudan bağlanılıyor…`;
     panel.innerHTML = `
       <div class="lobby-head">
         <div>
-          <h1 class="lobby-title">colokey101 · Oda ${connectingRoomCode}</h1>
+          <h1 class="lobby-title">colokey101 · Oda ${safeRoomCode}</h1>
           <div class="lobby-sub">Eşler arası bağlantı kuruluyor…</div>
         </div>
       </div>
@@ -167,7 +170,7 @@ export function renderLobbyView(params: RenderLobbyParams): HTMLDivElement {
         <div class="lobby-connecting-msg">${statusLine}</div>
         ${
           connectingHintText
-            ? `<div class="lobby-connecting-hint">${connectingHintText}</div>`
+            ? `<div class="lobby-connecting-hint">${escapeHtml(connectingHintText)}</div>`
             : ''
         }
       </div>
@@ -215,7 +218,7 @@ export function renderLobbyView(params: RenderLobbyParams): HTMLDivElement {
     head.className = 'lobby-head';
     head.innerHTML = `
       <div>
-        <h1 class="lobby-title">colokey101 · Oda ${roomState.roomCode}</h1>
+        <h1 class="lobby-title">colokey101 · Oda ${escapeHtml(roomState.roomCode)}</h1>
         <div class="lobby-sub">Oyun devam ediyor · Bağlı cihaz: ${connectedPeerCount + 1}</div>
       </div>
     `;
@@ -240,14 +243,14 @@ export function renderLobbyView(params: RenderLobbyParams): HTMLDivElement {
           const teamScore =
             (roomState.match?.scores[pairTuple[0]] ?? 0) +
             (roomState.match?.scores[pairTuple[1]] ?? 0);
-          pairInfo = ` · Eşli takım (${partnerName} ile toplam: ${teamScore})`;
+          pairInfo = ` · Eşli takım (${escapeHtml(partnerName)} ile toplam: ${teamScore})`;
         }
       }
 
       box.innerHTML = `
         <div class="lobby-box__title">Çoğunluk Onayı Verildi — Puan Seçimi</div>
         <div class="takeover-score-banner">
-          <strong>${myApprovedReq.seat + 1}. Koltuk (${targetSeat.creditedDisplayName})</strong>
+          <strong>${myApprovedReq.seat + 1}. Koltuk (${escapeHtml(targetSeat.creditedDisplayName)})</strong>
           <span>Güncel puan: <strong>${currentScore}</strong>${pairInfo}</span>
         </div>
         <div class="takeover-note">Bu seçim oturduktan sonra değiştirilemez:</div>
@@ -306,7 +309,7 @@ export function renderLobbyView(params: RenderLobbyParams): HTMLDivElement {
             : 'Kopan oyuncu';
         row.innerHTML = `
           <span>${s.seat + 1}. Koltuk · ${kindText}</span>
-          <strong>${s.activeDisplayName} (${score} puan)</strong>
+          <strong>${escapeHtml(s.activeDisplayName)} (${score} puan)</strong>
         `;
 
         const reqBtn = document.createElement('button');
@@ -356,7 +359,7 @@ export function renderLobbyView(params: RenderLobbyParams): HTMLDivElement {
     head.className = 'lobby-head';
     head.innerHTML = `
       <div>
-        <h1 class="lobby-title">colokey101 · Oda ${roomState.roomCode}</h1>
+        <h1 class="lobby-title">colokey101 · Oda ${escapeHtml(roomState.roomCode)}</h1>
         <div class="lobby-sub">
           Bağlı cihaz: ${connectedPeerCount + 1} · Herkes "Hazır" deyince oyun başlar, boş koltuklara botlar oturur
         </div>
@@ -380,7 +383,7 @@ export function renderLobbyView(params: RenderLobbyParams): HTMLDivElement {
     const linkBar = document.createElement('div');
     linkBar.className = 'room-link-bar';
     linkBar.innerHTML = `
-      <span class="room-link-bar__code">Oda Kodu: <strong>${roomState.roomCode}</strong></span>
+      <span class="room-link-bar__code">Oda Kodu: <strong>${escapeHtml(roomState.roomCode)}</strong></span>
     `;
     const copyBtn = document.createElement('button');
     copyBtn.type = 'button';
@@ -411,7 +414,7 @@ export function renderLobbyView(params: RenderLobbyParams): HTMLDivElement {
         const displayLabel = formatRoomSeatDisplayName(s, roomState.seats);
         row.innerHTML = `
           <span>${s.seat + 1}. Koltuk${team ? ` · ${team}` : ''}</span>
-          <strong>${displayLabel}${isMe ? ' (Sen)' : ''}</strong>
+          <strong>${escapeHtml(displayLabel)}${isMe ? ' (Sen)' : ''}</strong>
           <span class="ready-pill ${s.ready ? 'ready-pill--ready' : ''}">
             ${s.ready ? '✓ Hazır' : '… Bekliyor'}
           </span>
@@ -471,7 +474,7 @@ export function renderLobbyView(params: RenderLobbyParams): HTMLDivElement {
       prefs,
       effectiveRanked,
     )
-      .map((t) => `<li>${t}</li>`)
+      .map((t) => `<li>${escapeHtml(t)}</li>`)
       .join('');
     summaryBox.appendChild(summaryList);
 
@@ -528,7 +531,7 @@ export function renderLobbyView(params: RenderLobbyParams): HTMLDivElement {
       <h1 class="lobby-title">colokey101</h1>
       <div class="lobby-sub">${
         isCloudAccount
-          ? `21/22 taş · ${config.okey101.totalHands} el · ${cloudProviderLabel ?? 'Bulut'} · Kayıtlı maç: ${savedMatchCount}`
+          ? `21/22 taş · ${config.okey101.totalHands} el · ${escapeHtml(cloudProviderLabel ?? 'Bulut')} · Kayıtlı maç: ${savedMatchCount}`
           : `21/22 taş · ${config.okey101.totalHands} el · P2P serbest oyun`
       }</div>
     </div>
@@ -624,7 +627,7 @@ export function renderLobbyView(params: RenderLobbyParams): HTMLDivElement {
     row.className = 'lobby-seat-row';
     row.innerHTML = `
       <span>${s.label}</span>
-      <strong>${s.isBot ? '<span class="bot-tag">BOT</span>' : s.name}</strong>
+      <strong>${s.isBot ? '<span class="bot-tag">BOT</span>' : escapeHtml(s.name)}</strong>
       ${s.team ? `<small>${s.team}</small>` : ''}
     `;
     seatsList.appendChild(row);
@@ -658,7 +661,7 @@ export function renderLobbyView(params: RenderLobbyParams): HTMLDivElement {
   const summaryList = document.createElement('ul');
   summaryList.className = 'lobby-summary-list';
   summaryList.innerHTML = buildRulesSummaryItems(config, prefs, effectiveRanked)
-    .map((t) => `<li>${t}</li>`)
+    .map((t) => `<li>${escapeHtml(t)}</li>`)
     .join('');
   summaryBox.appendChild(summaryList);
 

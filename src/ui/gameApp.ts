@@ -9,18 +9,12 @@ import { buildMatchRecord } from '../match/scoring';
 import {
   MatchParticipantInput,
   MatchRecord,
-  SEATS,
   SeatIndex,
-  TEAM_SEAT_PAIRS,
 } from '../match/types';
 import {
   Okey101Action,
   Okey101MatchState,
-  PlayerOpenStatus,
-  TableMeld,
-  TablePair,
   applyOkey101Action,
-  buildOkey101HandBreakdown,
   canFinishEldenAfterOpening,
   createOkey101Match,
   getRequiredMeldOpenPoints,
@@ -35,6 +29,7 @@ import {
   TakeoverCreditMode,
   formatRoomSeatDisplayName,
   generateRoomCode,
+  getRoomUniformCloudProvider,
   normalizeRoomCode,
 } from '../net';
 import {
@@ -52,14 +47,32 @@ import {
   generateUuid,
   loadCloudSession,
   loadSavedProviderInput,
-  probeProvider,
   saveCloudSession,
   savePlayerProfile,
   saveProviderInput,
   updatePlayerDisplayName,
 } from '../storage';
+import {
+  AuthModalView,
+  renderAuthModal,
+  renderProfileModal,
+} from './authProfileModals';
 import { installBackGuard } from './backGuard';
+import {
+  renderConfirmExitModal,
+  renderHandOrMatchOverModal,
+  renderOpenModal,
+  renderScoresModal,
+} from './gameModals';
+import { escapeHtml } from './html';
 import { renderLobbyView } from './lobbyView';
+import {
+  AmbiguousLayoffState,
+  getActiveVotesBadgeCount,
+  renderMeldPanel,
+  renderPausePill,
+  renderVotesPopover,
+} from './meldPanelView';
 import {
   RACK_COLS,
   RACK_ROWS,
@@ -68,8 +81,6 @@ import {
   createEmptyRackSlots,
   groupTilesBySelectionOrder,
   moveTileOnRack,
-  scanRackMeldsInOrder,
-  scanRackPairsInOrder,
   syncRackSlotsWithHand,
 } from './rackLogic';
 import { renderSettingsModal } from './settingsModal';
@@ -145,67 +156,6 @@ const PERLER_ICON_SVG = `
   </svg>
 `;
 
-const EYE_SVG = `
-  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-    <path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7-11-7-11-7z" />
-    <circle cx="12" cy="12" r="3" />
-  </svg>
-`;
-
-const EYE_OFF_SVG = `
-  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-    <path d="M17.94 17.94A10.94 10.94 0 0 1 12 19c-7 0-11-7-11-7a21.77 21.77 0 0 1 5.06-5.94" />
-    <path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a21.8 21.8 0 0 1-2.16 3.19" />
-    <line x1="1" y1="1" x2="23" y2="23" />
-  </svg>
-`;
-
-function createPasswordField(opts: {
-  readonly id: string;
-  readonly name: string;
-  readonly placeholder: string;
-  readonly autocomplete: string;
-  readonly inputClassName?: string;
-}): {
-  readonly wrapper: HTMLDivElement;
-  readonly input: HTMLInputElement;
-  readonly toggleBtn: HTMLButtonElement;
-} {
-  const wrapper = document.createElement('div');
-  wrapper.className = 'password-field';
-
-  const input = document.createElement('input');
-  input.type = 'password';
-  input.id = opts.id;
-  input.name = opts.name;
-  input.className = opts.inputClassName ?? 'settings-text-input';
-  input.placeholder = opts.placeholder;
-  input.maxLength = 64;
-  input.autocomplete = opts.autocomplete as AutoFill;
-
-  const toggleBtn = document.createElement('button');
-  toggleBtn.type = 'button';
-  toggleBtn.className = 'password-field__toggle';
-  toggleBtn.tabIndex = -1;
-  toggleBtn.setAttribute('aria-label', 'Şifreyi göster');
-  toggleBtn.title = 'Şifreyi göster';
-  toggleBtn.innerHTML = EYE_SVG;
-  toggleBtn.addEventListener('click', () => {
-    const showing = input.type === 'text';
-    input.type = showing ? 'password' : 'text';
-    toggleBtn.innerHTML = showing ? EYE_SVG : EYE_OFF_SVG;
-    toggleBtn.setAttribute(
-      'aria-label',
-      showing ? 'Şifreyi göster' : 'Şifreyi gizle',
-    );
-    toggleBtn.title = showing ? 'Şifreyi göster' : 'Şifreyi gizle';
-  });
-
-  wrapper.appendChild(input);
-  wrapper.appendChild(toggleBtn);
-  return { wrapper, input, toggleBtn };
-}
-
 type ActiveModal =
   | null
   | 'open'
@@ -215,11 +165,6 @@ type ActiveModal =
   | 'profile'
   | 'first-name'
   | 'stats';
-
-interface AmbiguousLayoffState {
-  readonly meldId: number;
-  readonly tileId: number;
-}
 
 export function mountOkeyApp(mountTarget: HTMLElement): () => void {
   const stageCtrl: StageController = createFixedStage(mountTarget);
@@ -388,6 +333,10 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
           render();
           return;
         }
+        if (res.ok && res.refreshedToken && cloudSession) {
+          cloudSession = { ...cloudSession, token: res.refreshedToken };
+          saveCloudSession(cloudSession);
+        }
         if (res.ok && res.downloaded > 0) {
           refreshMatchCount();
         }
@@ -425,6 +374,7 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
   let roomNode: RoomNode | null = null;
   let roomUnsub: (() => void) | null = null;
   let roomSyncUnsub: (() => void) | null = null;
+  let roomMatchSavedUnsub: (() => void) | null = null;
   let roomMediaUnsub: (() => void) | null = null;
   let connectingRoomCode: string | null = null;
   let connectingStartedAtMs: number | null = null;
@@ -449,7 +399,7 @@ export function mountOkeyApp(mountTarget: HTMLElement): () => void {
     (initialServerParam.length > 0 && !cloudSession && !quickStartParam)
       ? 'first-name'
       : null;
-  let authView: 'choose' | 'login' | 'register' | 'p2p' =
+  let authView: AuthModalView =
     initialServerParam.length > 0 && !cloudSession ? 'login' : 'choose';
   let settingsAdvancedOpen = false;
   let openModalMode: 'melds' | 'pairs' = 'melds';
@@ -754,6 +704,10 @@ self.onmessage = (e) => {
       roomSyncUnsub();
       roomSyncUnsub = null;
     }
+    if (roomMatchSavedUnsub) {
+      roomMatchSavedUnsub();
+      roomMatchSavedUnsub = null;
+    }
     if (roomMediaUnsub) {
       roomMediaUnsub();
       roomMediaUnsub = null;
@@ -824,7 +778,6 @@ self.onmessage = (e) => {
       if (activeModal === 'open') activeModal = null;
       if (m.hand.phase === 'match_over') {
         refreshMatchCount();
-        runCloudSync();
       }
     }
 
@@ -901,6 +854,16 @@ self.onmessage = (e) => {
       roomSyncUnsub = node.onMatchRecordsSynced((added) => {
         refreshMatchCount();
         showNotice(`${added} maç kaydı eşler arası senkronize edildi.`);
+      });
+      roomMatchSavedUnsub = node.onMatchRecordSaved((record) => {
+        refreshMatchCount();
+        if (cloudSession && cloudClient && cloudClient.isConfigured()) {
+          const activeToken = cloudSession.token;
+          const activeClient = cloudClient;
+          void activeClient
+            .uploadMatch(activeToken, record)
+            .then(() => runCloudSync());
+        }
       });
       roomMediaUnsub = node.subscribeMedia(() => {
         ytPopup.handleRemoteMediaStates(node.getMediaStates());
@@ -1785,7 +1748,7 @@ self.onmessage = (e) => {
     label.className = 'opp-rack__label';
     label.innerHTML = `
       ${isActive ? '<span class="opp-rack__arrow">▶</span>' : ''}
-      <span>${getSeatName(seat)}${isDisconnected ? ' (Koptu)' : ''}</span>
+      <span>${escapeHtml(getSeatName(seat))}${isDisconnected ? ' (Koptu)' : ''}</span>
       <span class="opp-rack__score" title="Oda puanı">${m.scores[seat]}p</span>
       <span class="opp-rack__count" title="Elindeki taş sayısı">${count}</span>
       ${isStarter ? `<span class="opp-rack__dice" title="Eli başlatan">${DICE_SVG}</span>` : ''}
@@ -2016,250 +1979,36 @@ self.onmessage = (e) => {
     return zone;
   };
 
-  // --- 101 PER PANELİ ---
-  const getTabStatusLabel = (seat: SeatIndex, status: PlayerOpenStatus): string => {
-    if (status === 'melds') return 'Açtı';
-    if (status === 'pairs') return 'Çift açtı';
-    return seat === getMySeat() ? 'Açmadınız' : 'Açmadı';
-  };
-
-  const renderMeldPanel = (): HTMLElement | null => {
+  // --- 101 PER PANELİ, OYLAMALAR VE DURAKLATMA ŞERİDİ (meldPanelView.ts) ---
+  const renderMeldPanelOverlay = (): HTMLElement | null => {
     const m = getActiveMatch();
-    if (!m || meldPanelSeat === null) {
-      return null;
-    }
-
-    const h = m.hand;
-    const activeSeat = meldPanelSeat;
-    const pSeats = getPerspectiveSeats();
-
-    const panel = document.createElement('section');
-    panel.className = 'meld-panel';
-    panel.setAttribute('role', 'dialog');
-    panel.setAttribute('aria-label', 'Açılan Perler Paneli');
-
-    const head = document.createElement('div');
-    head.className = 'meld-panel__head';
-
-    const tabs = document.createElement('div');
-    tabs.className = 'meld-panel__tabs';
-    tabs.setAttribute('role', 'tablist');
-
-    for (const s of [pSeats.left, pSeats.top, pSeats.right, pSeats.bottom]) {
-      const count =
-        h.tableMelds
-          .filter((tm) => tm.ownerSeat === s)
-          .reduce((sum, tm) => sum + tm.slots.length, 0) +
-        h.tablePairs.filter((pr) => pr.ownerSeat === s).length * 2;
-      const statusText = getTabStatusLabel(s, h.openStatus[s]);
-
-      const tabBtn = document.createElement('button');
-      tabBtn.type = 'button';
-      tabBtn.setAttribute('role', 'tab');
-      tabBtn.setAttribute('aria-selected', s === activeSeat ? 'true' : 'false');
-      tabBtn.className = `meld-panel__tab${s === activeSeat ? ' meld-panel__tab--active' : ''}`;
-      tabBtn.innerHTML = `
-        <span>${getSeatName(s)}</span>
-        <span class="meld-panel__tab-meta">${count} taş · ${statusText}</span>
-      `;
-      tabBtn.addEventListener('click', () => {
-        meldPanelSeat = s;
+    if (!m || meldPanelSeat === null) return null;
+    return renderMeldPanel({
+      match: m,
+      activeSeat: meldPanelSeat,
+      mySeat: getMySeat(),
+      perspectiveSeats: getPerspectiveSeats(),
+      labelMode: prefs.labelMode,
+      selectedTileIds,
+      ambiguousLayoff,
+      getSeatName,
+      onSelectTab: (seat) => {
+        meldPanelSeat = seat;
         ambiguousLayoff = null;
         render();
-      });
-      tabs.appendChild(tabBtn);
-    }
-
-    const closeBtn = document.createElement('button');
-    closeBtn.type = 'button';
-    closeBtn.className = 'btn';
-    closeBtn.textContent = 'Kapat';
-    closeBtn.addEventListener('click', () => {
-      meldPanelSeat = null;
-      ambiguousLayoff = null;
-      render();
+      },
+      onClose: () => {
+        meldPanelSeat = null;
+        ambiguousLayoff = null;
+        render();
+      },
+      onPanelDrop: dispatchHumanPanelDrop,
+      onAmbiguousLayoff: executeAmbiguousLayoff,
+      onLayoffPair: dispatchLayoffPairToPairsPlayer,
     });
-
-    head.appendChild(tabs);
-    head.appendChild(closeBtn);
-    panel.appendChild(head);
-
-    const body = document.createElement('div');
-    body.className = 'meld-panel__body';
-    body.setAttribute('role', 'tabpanel');
-
-    if (h.openStatus[activeSeat] === 'pairs') {
-      body.dataset.panelPairSeat = String(activeSeat);
-      body.addEventListener('click', () => {
-        if (selectedTileIds.length === 2) {
-          dispatchLayoffPairToPairsPlayer(activeSeat, [
-            selectedTileIds[0]!,
-            selectedTileIds[1]!,
-          ]);
-        }
-      });
-    }
-
-    const seatMelds: TableMeld[] = h.tableMelds.filter(
-      (tm) => tm.ownerSeat === activeSeat,
-    );
-    const seatPairs: TablePair[] = h.tablePairs.filter(
-      (pr) => pr.ownerSeat === activeSeat,
-    );
-
-    const groupSizes: number[] = [
-      ...seatMelds.map((tm) => tm.slots.length),
-      ...seatPairs.map(() => 2),
-    ];
-
-    if (groupSizes.length === 0) {
-      const empty = document.createElement('div');
-      empty.className = 'meld-panel__empty';
-      empty.textContent =
-        activeSeat === pSeats.bottom
-          ? 'Henüz açmadınız.'
-          : `${getSeatName(activeSeat)} henüz açmadı.`;
-      body.appendChild(empty);
-    } else {
-      const fit = computeAutoFitTileSize({
-        innerWidth: 1180,
-        innerHeight: 376,
-        groupSizes,
-        maxTileWidth: 82,
-        minTileWidth: 34,
-      });
-
-      const meldsWrap = document.createElement('div');
-      meldsWrap.className = 'meld-panel__melds';
-      meldsWrap.style.gap = `${Math.max(10, fit.groupGapY + 4)}px ${Math.max(12, fit.groupGapX + 6)}px`;
-
-      for (const meld of seatMelds) {
-        const isAmbiguous =
-          ambiguousLayoff !== null && ambiguousLayoff.meldId === meld.id;
-
-        const container = document.createElement('div');
-        container.className = 'panel-meld-wrapper';
-
-        if (isAmbiguous) {
-          const leftBtn = document.createElement('button');
-          leftBtn.type = 'button';
-          leftBtn.className = 'btn btn--primary btn--layoff-side';
-          leftBtn.textContent = '◀ İşle';
-          leftBtn.addEventListener('click', (e) => {
-            e.stopPropagation();
-            executeAmbiguousLayoff('start');
-          });
-          container.appendChild(leftBtn);
-        }
-
-        const item = document.createElement('div');
-        item.className = 'panel-meld-item';
-        item.dataset.panelTarget = `meld-${meld.id}`;
-
-        meld.slots.forEach((slot) => {
-          const tileEl = createTileElement({
-            tile: slot.tile,
-            okeySpec: h.okeySpec,
-            labelMode: prefs.labelMode,
-            size: 'table',
-            customWidthPx: fit.tileWidth,
-          });
-          tileEl.addEventListener('click', (e) => {
-            if (selectedTileIds.length === 1) {
-              e.stopPropagation();
-              dispatchHumanPanelDrop(
-                selectedTileIds[0]!,
-                `meld-${meld.id}`,
-                slot.isWildcard,
-              );
-            }
-          });
-          item.appendChild(tileEl);
-        });
-
-        item.addEventListener('click', () => {
-          if (selectedTileIds.length === 1) {
-            dispatchHumanPanelDrop(selectedTileIds[0]!, `meld-${meld.id}`, false);
-          }
-        });
-
-        container.appendChild(item);
-
-        if (isAmbiguous) {
-          const rightBtn = document.createElement('button');
-          rightBtn.type = 'button';
-          rightBtn.className = 'btn btn--primary btn--layoff-side';
-          rightBtn.textContent = 'İşle ▶';
-          rightBtn.addEventListener('click', (e) => {
-            e.stopPropagation();
-            executeAmbiguousLayoff('end');
-          });
-          container.appendChild(rightBtn);
-        }
-
-        meldsWrap.appendChild(container);
-      }
-
-      for (const pair of seatPairs) {
-        const item = document.createElement('div');
-        item.className = 'panel-meld-item';
-        item.dataset.panelTarget = `pair-${pair.id}`;
-        for (const tile of pair.tiles) {
-          item.appendChild(
-            createTileElement({
-              tile,
-              okeySpec: h.okeySpec,
-              labelMode: prefs.labelMode,
-              size: 'table',
-              customWidthPx: fit.tileWidth,
-            }),
-          );
-        }
-        item.addEventListener('click', (e) => {
-          if (selectedTileIds.length === 1) {
-            e.stopPropagation();
-            dispatchHumanPanelDrop(selectedTileIds[0]!, `pair-${pair.id}`, true);
-          } else if (
-            selectedTileIds.length === 2 &&
-            h.openStatus[activeSeat] === 'pairs'
-          ) {
-            e.stopPropagation();
-            dispatchLayoffPairToPairsPlayer(activeSeat, [
-              selectedTileIds[0]!,
-              selectedTileIds[1]!,
-            ]);
-          }
-        });
-        meldsWrap.appendChild(item);
-      }
-
-      body.appendChild(meldsWrap);
-    }
-
-    panel.appendChild(body);
-    return panel;
   };
 
-  // --- OYLAMALAR & MOLA PENCERESİ (AÇILIR MENÜDEN AÇILIR, YALNIZCA ÇOK OYUNCULU, MADDE 20-21) ---
-  const getActiveVotesBadgeCount = (): number => {
-    const rs = getRoomState();
-    if (!roomNode || !rs || rs.phase === 'lobby' || rs.phase === 'finished') {
-      return 0;
-    }
-    const activeBotVotes = Object.values(rs.botContinueVotes).filter(
-      (v): v is NonNullable<typeof v> => v !== undefined,
-    );
-    const pendingTakeovers = rs.takeoverRequests.filter(
-      (r) => r.status === 'voting',
-    );
-    return (
-      activeBotVotes.length +
-      pendingTakeovers.length +
-      (rs.mola.active || rs.mola.requestPlayerIds.length > 0 ? 1 : 0)
-    );
-  };
-
-  const renderVotesPopover = (): HTMLElement | null => {
+  const renderVotesPopoverOverlay = (): HTMLElement | null => {
     const rs = getRoomState();
     if (
       !votesOpen ||
@@ -2270,209 +2019,46 @@ self.onmessage = (e) => {
     ) {
       return null;
     }
-
-    const pendingTakeovers = rs.takeoverRequests.filter(
-      (r) => r.status === 'voting',
-    );
-
-    const pop = document.createElement('div');
-    pop.className = 'votes-popover';
-    pop.addEventListener('click', (e) => e.stopPropagation());
-
-    // 1) Mola bölümü
-    const molaSec = document.createElement('div');
-    molaSec.className = 'votes-popover__section';
-    molaSec.innerHTML = `<div class="votes-popover__title">Mola (1 Dakika)</div>`;
-    const molaRow = document.createElement('div');
-    molaRow.className = 'votes-popover__row';
-    const connectedHumans = rs.seats.filter(
-      (s) => s.controller === 'human' && s.connected,
-    ).length;
-    const molaThreshold = connectedHumans <= 1 ? 1 : 2;
-
-    if (rs.mola.active) {
-      const remSec = Math.max(
-        0,
-        Math.ceil(((rs.mola.endsAtMs ?? Date.now()) - Date.now()) / 1000),
-      );
-      const alreadyReady = rs.mola.readyPlayerIds.includes(profile.playerId);
-      molaRow.innerHTML = `<span>Mola sürüyor (${remSec} sn) · Hazır: ${rs.mola.readyPlayerIds.length}/${connectedHumans}</span>`;
-      const readyBtn = document.createElement('button');
-      readyBtn.type = 'button';
-      readyBtn.className = 'btn btn--sm btn--primary';
-      readyBtn.textContent = alreadyReady ? 'Hazırsın' : 'Hazır';
-      readyBtn.disabled = alreadyReady;
-      readyBtn.addEventListener('click', () => {
+    return renderVotesPopover({
+      roomState: rs,
+      myPlayerId: profile.playerId,
+      onReadyFromMola: () => {
         void roomNode?.submitCommand({ type: 'ready_from_mola' });
-      });
-      molaRow.appendChild(readyBtn);
-    } else {
-      const requested = rs.mola.requestPlayerIds.includes(profile.playerId);
-      molaRow.innerHTML = `<span>İstek: ${rs.mola.requestPlayerIds.length}/${molaThreshold}</span>`;
-      const reqBtn = document.createElement('button');
-      reqBtn.type = 'button';
-      reqBtn.className = 'btn btn--sm';
-      reqBtn.textContent = requested ? 'İstendi' : 'Mola İste';
-      reqBtn.disabled = requested;
-      reqBtn.addEventListener('click', () => {
+      },
+      onRequestMola: () => {
         void roomNode?.submitCommand({ type: 'request_mola' });
-      });
-      molaRow.appendChild(reqBtn);
-    }
-    molaSec.appendChild(molaRow);
-    pop.appendChild(molaSec);
-
-    // 2) Kopan oyuncular / Botla devam
-    const disconnectedSeats = rs.seats.filter(
-      (s) => s.controller === 'human' && !s.connected,
-    );
-    if (disconnectedSeats.length > 0) {
-      const discSec = document.createElement('div');
-      discSec.className = 'votes-popover__section';
-      discSec.innerHTML = `<div class="votes-popover__title">Botla Devam Oylaması</div>`;
-      for (const s of disconnectedSeats) {
-        const vote = rs.botContinueVotes[s.seat];
-        const row = document.createElement('div');
-        row.className = 'votes-popover__row';
-        if (!vote) {
-          const elapsed = Math.floor(
-            (Date.now() - (s.disconnectedAtMs ?? Date.now())) / 1000,
-          );
-          const left = Math.max(0, 60 - elapsed);
-          row.innerHTML = `<span>${s.activeDisplayName} koptu</span><small>Oylama ${left} sn sonra</small>`;
-        } else {
-          row.innerHTML = `<span>${s.activeDisplayName} (Evet: ${vote.yesPlayerIds.length}, Hayır: ${vote.noPlayerIds.length})</span>`;
-          const btns = document.createElement('div');
-          btns.className = 'votes-popover__btns';
-          const yesBtn = document.createElement('button');
-          yesBtn.type = 'button';
-          yesBtn.className = 'btn btn--sm btn--primary';
-          yesBtn.textContent = 'Botla devam';
-          yesBtn.addEventListener('click', () => {
-            void roomNode?.submitCommand({
-              type: 'vote_bot_continue',
-              seat: s.seat,
-              vote: 'yes',
-            });
-          });
-          const noBtn = document.createElement('button');
-          noBtn.type = 'button';
-          noBtn.className = 'btn btn--sm';
-          noBtn.textContent = 'Bekle';
-          noBtn.addEventListener('click', () => {
-            void roomNode?.submitCommand({
-              type: 'vote_bot_continue',
-              seat: s.seat,
-              vote: 'no',
-            });
-          });
-          btns.appendChild(yesBtn);
-          btns.appendChild(noBtn);
-          row.appendChild(btns);
-        }
-        discSec.appendChild(row);
-      }
-      pop.appendChild(discSec);
-    }
-
-    // 3) Koltuk devralma istekleri
-    if (pendingTakeovers.length > 0) {
-      const tkSec = document.createElement('div');
-      tkSec.className = 'votes-popover__section';
-      tkSec.innerHTML = `<div class="votes-popover__title">Koltuk Devralma İstekleri</div>`;
-      for (const req of pendingTakeovers) {
-        const row = document.createElement('div');
-        row.className = 'votes-popover__row';
-        row.innerHTML = `<span>${req.candidateDisplayName} → ${req.seat + 1}. Koltuk (${req.approvedPlayerIds.length}/${connectedHumans})</span>`;
-        const btns = document.createElement('div');
-        btns.className = 'votes-popover__btns';
-        const okBtn = document.createElement('button');
-        okBtn.type = 'button';
-        okBtn.className = 'btn btn--sm btn--primary';
-        okBtn.textContent = 'Onayla';
-        okBtn.addEventListener('click', () => {
-          void roomNode?.submitCommand({
-            type: 'vote_takeover',
-            requestId: req.requestId,
-            approve: true,
-          });
+      },
+      onVoteBotContinue: (seat, vote) => {
+        void roomNode?.submitCommand({
+          type: 'vote_bot_continue',
+          seat,
+          vote,
         });
-        const rejBtn = document.createElement('button');
-        rejBtn.type = 'button';
-        rejBtn.className = 'btn btn--sm';
-        rejBtn.textContent = 'Reddet';
-        rejBtn.addEventListener('click', () => {
-          void roomNode?.submitCommand({
-            type: 'vote_takeover',
-            requestId: req.requestId,
-            approve: false,
-          });
+      },
+      onVoteTakeover: (requestId, approve) => {
+        void roomNode?.submitCommand({
+          type: 'vote_takeover',
+          requestId,
+          approve,
         });
-        btns.appendChild(okBtn);
-        btns.appendChild(rejBtn);
-        row.appendChild(btns);
-        tkSec.appendChild(row);
-      }
-      pop.appendChild(tkSec);
-    }
-
-    return pop;
+      },
+    });
   };
 
-  // --- KOMPAKT DURAKLATMA / MOLA ŞERİDİ ---
-  const renderPausePill = (): HTMLElement | null => {
+  const renderPausePillOverlay = (): HTMLElement | null => {
     const rs = getRoomState();
     if (!roomNode || !rs || rs.phase !== 'paused') return null;
-
-    const pill = document.createElement('div');
-    pill.className = 'pause-pill';
-
-    if (rs.mola.active) {
-      const remSec = Math.max(
-        0,
-        Math.ceil(((rs.mola.endsAtMs ?? Date.now()) - Date.now()) / 1000),
-      );
-      const connectedHumans = rs.seats.filter(
-        (s) => s.controller === 'human' && s.connected,
-      ).length;
-      const alreadyReady = rs.mola.readyPlayerIds.includes(profile.playerId);
-      const txt = document.createElement('span');
-      txt.textContent = `⏸ Mola — ${remSec} sn (Hazır: ${rs.mola.readyPlayerIds.length}/${connectedHumans})`;
-      pill.appendChild(txt);
-
-      const readyBtn = document.createElement('button');
-      readyBtn.type = 'button';
-      readyBtn.className = 'btn btn--sm btn--primary';
-      readyBtn.textContent = alreadyReady ? 'Hazırsın' : 'Hazır';
-      readyBtn.disabled = alreadyReady;
-      readyBtn.addEventListener('click', () => {
+    return renderPausePill({
+      roomState: rs,
+      myPlayerId: profile.playerId,
+      onReadyFromMola: () => {
         void roomNode?.submitCommand({ type: 'ready_from_mola' });
-      });
-      pill.appendChild(readyBtn);
-      return pill;
-    }
-
-    const disc = rs.seats.filter((s) => s.controller === 'human' && !s.connected);
-    const names = disc.map((s) => s.activeDisplayName).join(', ');
-    const txt = document.createElement('span');
-    txt.textContent = `⏸ Oyun durdu — ${names} bekleniyor`;
-    pill.appendChild(txt);
-
-    const hasOpenVote = disc.some((s) => rs.botContinueVotes[s.seat] !== undefined);
-    if (hasOpenVote) {
-      const voteBtn = document.createElement('button');
-      voteBtn.type = 'button';
-      voteBtn.className = 'btn btn--sm btn--primary';
-      voteBtn.textContent = 'Botla devam oyla';
-      voteBtn.addEventListener('click', (e) => {
-        e.stopPropagation();
+      },
+      onOpenVotes: () => {
         votesOpen = true;
         renderTableAndOverlaysOnly();
-      });
-      pill.appendChild(voteBtn);
-    }
-
-    return pill;
+      },
+    });
   };
 
   // --- MASA YÜZEYİ ---
@@ -2496,8 +2082,8 @@ self.onmessage = (e) => {
     felt.appendChild(renderCornerDiscard(pSeats.bottom, 'bottom-right'));
 
     // Sessiz sağ üst menü
-    const votesBadgeCount = getActiveVotesBadgeCount();
     const activeMpRoom = getRoomState();
+    const votesBadgeCount = roomNode ? getActiveVotesBadgeCount(activeMpRoom) : 0;
     const canVoteInRoom =
       roomNode !== null &&
       activeMpRoom !== null &&
@@ -2526,7 +2112,7 @@ self.onmessage = (e) => {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'menu-dropdown__item';
-      btn.innerHTML = `<span>${label}</span><span class="menu-dropdown__sub">${sub}</span>`;
+      btn.innerHTML = `<span>${escapeHtml(label)}</span><span class="menu-dropdown__sub">${escapeHtml(sub)}</span>`;
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
         menuOpen = false;
@@ -2574,7 +2160,7 @@ self.onmessage = (e) => {
 
     menuWrap.appendChild(menuBtn);
     menuWrap.appendChild(dropdown);
-    const votesPopover = renderVotesPopover();
+    const votesPopover = renderVotesPopoverOverlay();
     if (votesPopover) {
       menuWrap.appendChild(votesPopover);
     }
@@ -2659,7 +2245,7 @@ self.onmessage = (e) => {
     limitEl.textContent = `Açma ${reqPts} · Çift ${reqPairs}`;
     center.appendChild(limitEl);
 
-    if (!activeCfg.okey101.ranked) {
+    if (!m.config.okey101.ranked) {
       const warmup = document.createElement('div');
       warmup.className = 'table-center__unranked';
       warmup.textContent = 'Isınma';
@@ -2669,7 +2255,7 @@ self.onmessage = (e) => {
     felt.appendChild(center);
 
     // Duraklatma / Mola kompakt şeridi
-    const pausePill = renderPausePill();
+    const pausePill = renderPausePillOverlay();
     if (pausePill) {
       felt.appendChild(pausePill);
     }
@@ -2746,7 +2332,7 @@ self.onmessage = (e) => {
     selfTag.className = `self-rack-tag${isMyTurn ? ' self-rack-tag--active' : ''}`;
     selfTag.innerHTML = `
       ${isMyTurn ? '<span class="self-rack-tag__arrow">▶</span>' : ''}
-      <span>${getSeatName(mySeat)}</span>
+      <span>${escapeHtml(getSeatName(mySeat))}</span>
       <span class="self-rack-tag__score" title="Oda puanı">${m.scores[mySeat]}p</span>
       <span class="self-rack-tag__count" title="Elindeki taş sayısı">${h.hands[mySeat].length}</span>
       ${isStarter ? `<span class="self-rack-tag__dice" title="Eli başlatan">${DICE_SVG}</span>` : ''}
@@ -2832,206 +2418,143 @@ self.onmessage = (e) => {
     return wrap;
   };
 
-  // --- "AÇ" PENCERESİ ---
-  const renderOpenModal = (): HTMLElement | null => {
+  // --- "AÇ", EL/MAÇ SONU, AUTH VE PROFİL PENCERELERİ (gameModals.ts, authProfileModals.ts) ---
+  const renderOpenModalOverlay = (): HTMLElement | null => {
     const state101 = getActiveMatch();
     if (!state101) return null;
-    const h = state101.hand;
     const mySeat = getMySeat();
-    const myStatus = h.openStatus[mySeat];
-    const tileMap = getHumanTileMap();
+    const myStatus = state101.hand.openStatus[mySeat];
 
-    const scannedMelds = scanRackMeldsInOrder(
+    return renderOpenModal({
+      match: state101,
+      mySeat,
       rackSlots,
-      tileMap,
-      h.okeySpec,
-      state101.config.okey101.allowWrap12131,
-    );
-    const scannedPairs = scanRackPairsInOrder(rackSlots, tileMap, h.okeySpec);
-
-    const backdrop = document.createElement('div');
-    backdrop.className = 'modal-backdrop';
-    backdrop.addEventListener('click', (e) => {
-      if (e.target === backdrop) {
+      tileMap: getHumanTileMap(),
+      labelMode: prefs.labelMode,
+      openModalMode,
+      uncheckedOpenIds,
+      onSwitchMode: (mode) => {
+        openModalMode = mode;
+        uncheckedOpenIds = new Set<string>();
+        render();
+      },
+      onToggleItem: (id, checked) => {
+        if (checked) uncheckedOpenIds.delete(id);
+        else uncheckedOpenIds.add(id);
+        render();
+      },
+      onClose: () => {
         activeModal = null;
         render();
-      }
-    });
+      },
+      onConfirm: ({ mode, melds: selectedMelds, pairs: selectedPairs }) => {
+        const curMatch = getActiveMatch();
+        if (!curMatch) return;
 
-    const card = document.createElement('div');
-    card.className = 'modal-card';
+        const preMoveRack = cloneRackSlots(rackSlots);
+        captureTurnStartRackIfUnset();
 
-    const head = document.createElement('div');
-    head.className = 'modal-card__head';
-
-    const modeTabs = document.createElement('div');
-    modeTabs.className = 'open-mode-tabs';
-
-    if (myStatus !== 'pairs') {
-      const mBtn = document.createElement('button');
-      mBtn.type = 'button';
-      mBtn.className = `meld-panel__tab${openModalMode === 'melds' ? ' meld-panel__tab--active' : ''}`;
-      mBtn.textContent = myStatus === 'melds' ? 'Per ekle' : 'Per aç';
-      mBtn.addEventListener('click', () => {
-        openModalMode = 'melds';
-        uncheckedOpenIds = new Set<string>();
-        render();
-      });
-      modeTabs.appendChild(mBtn);
-    }
-
-    if (myStatus !== 'melds') {
-      const pBtn = document.createElement('button');
-      pBtn.type = 'button';
-      pBtn.className = `meld-panel__tab${openModalMode === 'pairs' ? ' meld-panel__tab--active' : ''}`;
-      pBtn.textContent = myStatus === 'pairs' ? 'Çift ekle' : 'Çift aç';
-      pBtn.addEventListener('click', () => {
-        openModalMode = 'pairs';
-        uncheckedOpenIds = new Set<string>();
-        render();
-      });
-      modeTabs.appendChild(pBtn);
-    }
-
-    const closeBtn = document.createElement('button');
-    closeBtn.type = 'button';
-    closeBtn.className = 'btn';
-    closeBtn.textContent = 'Kapat';
-    closeBtn.addEventListener('click', () => {
-      activeModal = null;
-      render();
-    });
-
-    head.appendChild(modeTabs);
-    head.appendChild(closeBtn);
-    card.appendChild(head);
-
-    const list = document.createElement('div');
-    list.className = 'open-block-list';
-
-    if (openModalMode === 'melds') {
-      if (scannedMelds.length === 0) {
-        const empty = document.createElement('div');
-        empty.className = 'open-empty-msg';
-        empty.textContent = 'Istakada yan yana geçerli per bulunamadı.';
-        list.appendChild(empty);
-      } else {
-        for (const meld of scannedMelds) {
-          const row = document.createElement('label');
-          row.className = 'open-block-row';
-          const cb = document.createElement('input');
-          cb.type = 'checkbox';
-          cb.checked = !uncheckedOpenIds.has(meld.id);
-          cb.addEventListener('change', () => {
-            if (cb.checked) uncheckedOpenIds.delete(meld.id);
-            else uncheckedOpenIds.add(meld.id);
-            render();
-          });
-
-          const tilesWrap = document.createElement('div');
-          tilesWrap.className = 'open-block-row__tiles';
-          for (const id of meld.tileIds) {
-            const tile = tileMap.get(id);
-            if (!tile) continue;
-            tilesWrap.appendChild(
-              createTileElement({
-                tile,
-                okeySpec: h.okeySpec,
-                labelMode: prefs.labelMode,
-                size: 'corner',
-              }),
+        if (mode === 'melds') {
+          if (myStatus === 'none') {
+            const action: Okey101Action = {
+              type: 'open_melds',
+              seat: mySeat,
+              melds: selectedMelds.map((m) => m.tileIds),
+              ordered: true,
+            };
+            const preview = applyOkey101Action(curMatch, action);
+            if (!preview.ok) {
+              rackSlots = preMoveRack;
+              showNotice(
+                preview.error.includes('Geçersiz per')
+                  ? 'Geçersiz per var'
+                  : preview.error,
+              );
+              return;
+            }
+            const canPotentiallyElden = canFinishEldenAfterOpening(
+              preview.state,
+              mySeat,
             );
+            if (!preview.state.hand.openingMeetsThreshold && !canPotentiallyElden) {
+              rackSlots = preMoveRack;
+              turnStartRackSlots = null;
+              activeModal = null;
+              showNotice('Baraj tutmuyor');
+              render();
+              return;
+            }
+
+            activeModal = null;
+            selectedTileIds = [];
+            dispatchGameAction(action);
+            return;
           }
-          row.appendChild(cb);
-          row.appendChild(tilesWrap);
-          list.appendChild(row);
-        }
-      }
-    } else {
-      if (scannedPairs.length === 0) {
-        const empty = document.createElement('div');
-        empty.className = 'open-empty-msg';
-        empty.textContent = 'Istakada yan yana geçerli çift bulunamadı.';
-        list.appendChild(empty);
-      } else {
-        for (const pair of scannedPairs) {
-          const row = document.createElement('label');
-          row.className = 'open-block-row';
-          const cb = document.createElement('input');
-          cb.type = 'checkbox';
-          cb.checked = !uncheckedOpenIds.has(pair.id);
-          cb.addEventListener('change', () => {
-            if (cb.checked) uncheckedOpenIds.delete(pair.id);
-            else uncheckedOpenIds.add(pair.id);
+
+          activeModal = null;
+          selectedTileIds = [];
+          if (roomNode) {
+            void (async () => {
+              for (const m of selectedMelds) {
+                const res = await roomNode!.submitCommand({
+                  type: 'game_action',
+                  action: {
+                    type: 'add_meld',
+                    seat: mySeat,
+                    tileIds: m.tileIds,
+                    ordered: true,
+                  },
+                });
+                if (!res.ok) {
+                  rackSlots = syncRackSlotsWithHand(preMoveRack, getHumanHand());
+                  showNotice(
+                    res.error?.includes('Geçersiz per')
+                      ? 'Geçersiz per var'
+                      : res.error ?? 'Per eklenemedi.',
+                  );
+                  render();
+                  return;
+                }
+              }
+            })();
+          } else if (soloMatch) {
+            let cur = soloMatch;
+            for (const m of selectedMelds) {
+              const res = applyOkey101Action(cur, {
+                type: 'add_meld',
+                seat: mySeat,
+                tileIds: m.tileIds,
+                ordered: true,
+              });
+              if (!res.ok) {
+                rackSlots = preMoveRack;
+                showNotice(
+                  res.error.includes('Geçersiz per')
+                    ? 'Geçersiz per var'
+                    : res.error,
+                );
+                return;
+              }
+              cur = res.state;
+            }
+            soloMatch = cur;
+            syncRackAfterStateChange(false);
             render();
-          });
-
-          const tilesWrap = document.createElement('div');
-          tilesWrap.className = 'open-block-row__tiles';
-          for (const id of pair.tileIds) {
-            const tile = tileMap.get(id);
-            if (!tile) continue;
-            tilesWrap.appendChild(
-              createTileElement({
-                tile,
-                okeySpec: h.okeySpec,
-                labelMode: prefs.labelMode,
-                size: 'corner',
-              }),
-            );
           }
-          row.appendChild(cb);
-          row.appendChild(tilesWrap);
-          list.appendChild(row);
+          return;
         }
-      }
-    }
 
-    card.appendChild(list);
-
-    const actions = document.createElement('div');
-    actions.className = 'modal-actions';
-
-    const selectedMelds = scannedMelds.filter((m) => !uncheckedOpenIds.has(m.id));
-    const selectedPairs = scannedPairs.filter((p) => !uncheckedOpenIds.has(p.id));
-    const hasSelection =
-      openModalMode === 'melds'
-        ? selectedMelds.length > 0
-        : selectedPairs.length > 0;
-
-    const confirmBtn = document.createElement('button');
-    confirmBtn.type = 'button';
-    confirmBtn.className = 'btn btn--primary';
-    confirmBtn.textContent =
-      openModalMode === 'melds'
-        ? myStatus === 'melds'
-          ? 'Seçilen Perleri Ekle'
-          : 'Per Aç'
-        : myStatus === 'pairs'
-          ? 'Seçilen Çiftleri Ekle'
-          : 'Çift Aç';
-    confirmBtn.disabled = !hasSelection;
-    confirmBtn.addEventListener('click', () => {
-      const curMatch = getActiveMatch();
-      if (!curMatch) return;
-
-      const preMoveRack = cloneRackSlots(rackSlots);
-      captureTurnStartRackIfUnset();
-
-      if (openModalMode === 'melds') {
         if (myStatus === 'none') {
           const action: Okey101Action = {
-            type: 'open_melds',
+            type: 'open_pairs',
             seat: mySeat,
-            melds: selectedMelds.map((m) => m.tileIds),
-            ordered: true,
+            pairs: selectedPairs.map((p) => p.tileIds),
           };
-          // Yerel ön-doğrulama: baraj tutmuyorsa mevcut ıstaka dizilimi bozulmadan iptal edilir
           const preview = applyOkey101Action(curMatch, action);
           if (!preview.ok) {
             rackSlots = preMoveRack;
             showNotice(
-              preview.error.includes('Geçersiz per')
+              preview.error.includes('geçerli bir çift')
                 ? 'Geçersiz per var'
                 : preview.error,
             );
@@ -3049,402 +2572,147 @@ self.onmessage = (e) => {
             render();
             return;
           }
-
           activeModal = null;
           selectedTileIds = [];
           dispatchGameAction(action);
-          return;
-        }
-
-        // Per ekleme (birden fazla per seçildiyse sırayla)
-        activeModal = null;
-        selectedTileIds = [];
-        if (roomNode) {
-          void (async () => {
-            for (const m of selectedMelds) {
-              const res = await roomNode!.submitCommand({
-                type: 'game_action',
-                action: {
-                  type: 'add_meld',
-                  seat: mySeat,
-                  tileIds: m.tileIds,
-                  ordered: true,
-                },
-              });
-              if (!res.ok) {
+        } else {
+          activeModal = null;
+          selectedTileIds = [];
+          dispatchGameAction(
+            {
+              type: 'add_pairs',
+              seat: mySeat,
+              pairs: selectedPairs.map((p) => p.tileIds),
+            },
+            {
+              onError: (err) => {
                 rackSlots = preMoveRack;
                 showNotice(
-                  res.error?.includes('Geçersiz per')
-                    ? 'Geçersiz per var'
-                    : res.error ?? 'Per eklenemedi.',
+                  err.includes('geçerli bir çift') ? 'Geçersiz per var' : err,
                 );
-                render();
-                return;
-              }
-            }
-          })();
-        } else if (soloMatch) {
-          let cur = soloMatch;
-          for (const m of selectedMelds) {
-            const res = applyOkey101Action(cur, {
-              type: 'add_meld',
-              seat: mySeat,
-              tileIds: m.tileIds,
-              ordered: true,
-            });
-            if (!res.ok) {
-              rackSlots = preMoveRack;
-              showNotice(
-                res.error.includes('Geçersiz per')
-                  ? 'Geçersiz per var'
-                  : res.error,
-              );
-              return;
-            }
-            cur = res.state;
-          }
-          soloMatch = cur;
-          syncRackAfterStateChange(false);
-          render();
-        }
-        return;
-      }
-
-      // Çift aç / Çift ekle
-      if (myStatus === 'none') {
-        const action: Okey101Action = {
-          type: 'open_pairs',
-          seat: mySeat,
-          pairs: selectedPairs.map((p) => p.tileIds),
-        };
-        const preview = applyOkey101Action(curMatch, action);
-        if (!preview.ok) {
-          rackSlots = preMoveRack;
-          showNotice(
-            preview.error.includes('geçerli bir çift')
-              ? 'Geçersiz per var'
-              : preview.error,
-          );
-          return;
-        }
-        const canPotentiallyElden = canFinishEldenAfterOpening(
-          preview.state,
-          mySeat,
-        );
-        if (!preview.state.hand.openingMeetsThreshold && !canPotentiallyElden) {
-          rackSlots = preMoveRack;
-          turnStartRackSlots = null;
-          activeModal = null;
-          showNotice('Baraj tutmuyor');
-          render();
-          return;
-        }
-        activeModal = null;
-        selectedTileIds = [];
-        dispatchGameAction(action);
-      } else {
-        activeModal = null;
-        selectedTileIds = [];
-        dispatchGameAction(
-          {
-            type: 'add_pairs',
-            seat: mySeat,
-            pairs: selectedPairs.map((p) => p.tileIds),
-          },
-          {
-            onError: (err) => {
-              rackSlots = preMoveRack;
-              showNotice(
-                err.includes('geçerli bir çift') ? 'Geçersiz per var' : err,
-              );
+              },
             },
-          },
-        );
-      }
+          );
+        }
+      },
     });
-
-    actions.appendChild(confirmBtn);
-    card.appendChild(actions);
-    backdrop.appendChild(card);
-    return backdrop;
   };
 
-  // --- EL SONU / MAÇ SONU SATIR SATIR AÇIKLAMA EKRANI ---
-  const renderHandOrMatchOverModal = (): HTMLElement | null => {
+  const renderHandOrMatchOverOverlay = (): HTMLElement | null => {
     const s = getActiveMatch();
     if (!s) return null;
-    const h = s.hand;
-    if (h.phase !== 'hand_over' && h.phase !== 'match_over') return null;
+    const rs = getRoomState();
+    const isMatchOver = s.hand.phase === 'match_over';
+    const willSaveMatch =
+      isMatchOver &&
+      cloudSession !== null &&
+      s.config.okey101.ranked &&
+      (!rs || getRoomUniformCloudProvider(rs) === cloudSession.serverUrl);
 
-    const isMatchOver = h.phase === 'match_over';
-    const backdrop = document.createElement('div');
-    backdrop.className = 'modal-backdrop';
-
-    const card = document.createElement('div');
-    card.className = 'modal-card modal-card--breakdown';
-
-    const bd = buildOkey101HandBreakdown({
-      hands: s.hand.hands,
-      openStatus: s.hand.openStatus,
-      okeySpec: s.hand.okeySpec,
-      config: s.config,
-      finishKind: s.hand.finishKind ?? 'deck_empty',
-      winnerSeat: s.hand.winnerSeat,
-      penalties: s.hand.penalties,
+    return renderHandOrMatchOverModal({
+      match: s,
+      roomState: rs,
+      isMultiplayer: roomNode !== null,
+      myPlayerId: profile.playerId,
+      willSaveMatch,
+      getSeatName,
+      onReturnToRoomLobby: () => {
+        void roomNode?.submitCommand({ type: 'return_to_lobby' });
+      },
+      onLeaveRoom: () => {
+        teardownRoom(true);
+        screen = 'lobby';
+        render();
+      },
+      onBackToSoloLobby: () => {
+        clearBotTimer();
+        soloMatch = null;
+        screen = 'lobby';
+        render();
+      },
+      onStartSoloRematch: startNewSoloMatch,
+      onStartNextHand: startNextHand,
     });
-
-    const winnerName =
-      s.hand.winnerSeat !== null ? getSeatName(s.hand.winnerSeat) : null;
-    const head = document.createElement('div');
-    head.className = 'modal-card__head';
-    head.innerHTML = `
-      <div>
-        <h2 class="modal-card__title">
-          ${isMatchOver ? 'Maç Bitti' : `${s.hand.handNumber}. El Sonu`} — ${bd.finishLabel}
-        </h2>
-        <div class="breakdown-sub">
-          ${winnerName ? `Eli bitiren: <strong>${winnerName}</strong>` : 'Deste bittiği için el kapandı'}
-          ${bd.finishMultiplier > 1 ? ` · Bitiş çarpanı: <strong>×${bd.finishMultiplier}</strong>` : ''}
-          ${isMatchOver ? ' · ✓ Maç kaydedildi' : ''}
-        </div>
-      </div>
-    `;
-    card.appendChild(head);
-
-    const grid = document.createElement('div');
-    grid.className = 'breakdown-grid';
-
-    for (const seat of SEATS) {
-      const sb = bd.bySeat[seat];
-      const isMatchWinner = isMatchOver && s.winnerSeats.includes(seat);
-      const box = document.createElement('div');
-      box.className = `breakdown-seat${isMatchWinner ? ' breakdown-seat--winner' : ''}`;
-      box.innerHTML = `
-        <div class="breakdown-seat__head">
-          <strong>${isMatchWinner ? '★ ' : ''}${getSeatName(seat)}</strong>
-          <span>Toplam: <strong>${s.scores[seat]}</strong></span>
-        </div>
-        <ul class="breakdown-lines">
-          ${sb.lines
-            .map(
-              (ln) =>
-                `<li><span>${ln.label}</span><strong>${ln.amount}</strong></li>`,
-            )
-            .join('')}
-        </ul>
-        <div class="breakdown-seat__total">
-          <span>Bu el</span>
-          <strong>${sb.totalHandScore > 0 ? `+${sb.totalHandScore}` : sb.totalHandScore}</strong>
-        </div>
-      `;
-      grid.appendChild(box);
-    }
-    card.appendChild(grid);
-
-    if (s.config.okey101.paired) {
-      const teamBar = document.createElement('div');
-      teamBar.className = 'breakdown-teams';
-      TEAM_SEAT_PAIRS.forEach(([a, b], idx) => {
-        const total = s.scores[a] + s.scores[b];
-        const isWin = isMatchOver && s.winnerSeats.includes(a);
-        const item = document.createElement('div');
-        item.className = `breakdown-team${isWin ? ' breakdown-team--winner' : ''}`;
-        item.innerHTML = `
-          <span>${isWin ? '★ ' : ''}Takım ${idx + 1}: ${getSeatName(a)} + ${getSeatName(b)}</span>
-          <strong>${total}</strong>
-        `;
-        teamBar.appendChild(item);
-      });
-      card.appendChild(teamBar);
-    }
-
-    const actions = document.createElement('div');
-    actions.className = 'modal-actions';
-
-    if (isMatchOver) {
-      if (roomNode) {
-        const backLobbyBtn = document.createElement('button');
-        backLobbyBtn.type = 'button';
-        backLobbyBtn.className = 'btn btn--primary';
-        backLobbyBtn.textContent = 'Oda Lobisine Dön';
-        backLobbyBtn.addEventListener('click', () => {
-          void roomNode?.submitCommand({ type: 'return_to_lobby' });
-        });
-
-        const leaveBtn = document.createElement('button');
-        leaveBtn.type = 'button';
-        leaveBtn.className = 'btn';
-        leaveBtn.textContent = 'Odadan Ayrıl';
-        leaveBtn.addEventListener('click', () => {
-          teardownRoom(true);
-          screen = 'lobby';
-          render();
-        });
-
-        actions.appendChild(leaveBtn);
-        actions.appendChild(backLobbyBtn);
-      } else {
-        const lobbyBtn = document.createElement('button');
-        lobbyBtn.type = 'button';
-        lobbyBtn.className = 'btn';
-        lobbyBtn.textContent = 'Lobiye Dön';
-        lobbyBtn.addEventListener('click', () => {
-          clearBotTimer();
-          soloMatch = null;
-          screen = 'lobby';
-          render();
-        });
-
-        const rematchBtn = document.createElement('button');
-        rematchBtn.type = 'button';
-        rematchBtn.className = 'btn btn--primary';
-        rematchBtn.textContent = 'Yeni Maç';
-        rematchBtn.addEventListener('click', startNewSoloMatch);
-
-        actions.appendChild(lobbyBtn);
-        actions.appendChild(rematchBtn);
-      }
-    } else {
-      const nextBtn = document.createElement('button');
-      nextBtn.type = 'button';
-      nextBtn.className = 'btn btn--primary';
-      const rs = getRoomState();
-      if (rs) {
-        const connectedHumans = rs.seats.filter(
-          (sl) => sl.controller === 'human' && sl.connected,
-        ).length;
-        const alreadyReady = rs.nextHandReadyPlayerIds.includes(profile.playerId);
-        nextBtn.textContent = alreadyReady
-          ? `Diğerleri bekleniyor (${rs.nextHandReadyPlayerIds.length}/${connectedHumans})`
-          : `Sonraki El (${rs.nextHandReadyPlayerIds.length}/${connectedHumans})`;
-        nextBtn.disabled = alreadyReady;
-      } else {
-        nextBtn.textContent = 'Sonraki El';
-      }
-      nextBtn.addEventListener('click', startNextHand);
-      actions.appendChild(nextBtn);
-    }
-
-    card.appendChild(actions);
-    backdrop.appendChild(card);
-    return backdrop;
   };
 
-  // --- 3 SEÇENEKLİ İLK GİRİŞ / SAĞLAYICI BAĞLANTISI & PROFİL EKRANI ---
-  const renderFirstNameModal = (): HTMLElement => {
-    const backdrop = document.createElement('div');
-    backdrop.className = 'modal-backdrop';
-    if (profile.nameChosen) {
-      backdrop.addEventListener('click', (e) => {
-        if (e.target === backdrop) {
+  // --- MENÜ PENCERELERİ (PUAN TABLOSU, AYARLAR, ÇIKIŞ ONAYI) ---
+  const renderActiveModal = (): HTMLElement | null => {
+    if (activeModal === 'first-name') {
+      return renderAuthModal({
+        authView,
+        profile,
+        providerInputDraft,
+        onProviderDraftChange: (draft) => {
+          providerInputDraft = draft;
+        },
+        onSwitchView: (next) => {
+          authView = next;
+          render();
+        },
+        onClose: () => {
           activeModal = null;
           render();
-        }
+        },
+        onContinueP2P: (clean) => {
+          if (cloudSession) {
+            cloudSession = null;
+            cloudClient = null;
+            clearCloudSession();
+            matchStore = createDefaultMatchStore();
+            cachedMatchRecords = [];
+            savedMatchCount = 0;
+            profile = {
+              playerId: generateUuid(),
+              displayName: clean,
+              createdAt: new Date().toISOString(),
+              nameChosen: true,
+            };
+            savePlayerProfile(profile);
+          } else {
+            profile = updatePlayerDisplayName(clean);
+          }
+          prefs = { ...prefs, playerName: profile.displayName };
+          saveUiPreferences(prefs);
+          activeModal = null;
+          render();
+          if (initialRoomParam && !roomNode) {
+            connectToRoom(initialRoomParam, false);
+          }
+        },
+        onCloudAuthenticated: (session) => {
+          applyCloudSession(session);
+          activeModal = null;
+          showNotice(`Hoş geldin, ${session.displayName}!`);
+          runCloudSync();
+          render();
+          if (initialRoomParam && !roomNode) {
+            connectToRoom(initialRoomParam, false);
+          }
+        },
       });
     }
 
-    const card = document.createElement('div');
-    card.className = 'modal-card modal-card--confirm modal-card--auth';
-
-    // 1) ANA SEÇİM: Hesap Oluştur / Giriş Yap / P2P Oyna
-    if (authView === 'choose') {
-      card.innerHTML = `
-        <h2 class="modal-confirm__title">colokey101</h2>
-        <div class="modal-confirm__desc">
-          Nasıl devam etmek istersin?
-        </div>
-      `;
-
-      const choices = document.createElement('div');
-      choices.className = 'auth-choice-list';
-
-      const regChoice = document.createElement('button');
-      regChoice.type = 'button';
-      regChoice.className = 'btn btn--primary modal-confirm-btn';
-      regChoice.textContent = 'Hesap Oluştur';
-      regChoice.addEventListener('click', () => {
-        authView = 'register';
-        render();
-      });
-
-      const loginChoice = document.createElement('button');
-      loginChoice.type = 'button';
-      loginChoice.className = 'btn modal-confirm-btn';
-      loginChoice.textContent = 'Giriş Yap';
-      loginChoice.addEventListener('click', () => {
-        authView = 'login';
-        render();
-      });
-
-      const p2pChoice = document.createElement('button');
-      p2pChoice.type = 'button';
-      p2pChoice.className = 'btn modal-confirm-btn';
-      p2pChoice.textContent = 'P2P Oyna';
-      p2pChoice.addEventListener('click', () => {
-        authView = 'p2p';
-        render();
-      });
-
-      choices.appendChild(regChoice);
-      choices.appendChild(loginChoice);
-      choices.appendChild(p2pChoice);
-      card.appendChild(choices);
-
-      if (profile.nameChosen) {
-        const closeBtn = document.createElement('button');
-        closeBtn.type = 'button';
-        closeBtn.className = 'btn btn--sm auth-local-btn';
-        closeBtn.textContent = 'Kapat';
-        closeBtn.addEventListener('click', () => {
+    if (activeModal === 'profile') {
+      return renderProfileModal({
+        profile,
+        cloudSession,
+        cloudClient,
+        savedMatchCount,
+        onClose: () => {
           activeModal = null;
           render();
-        });
-        card.appendChild(closeBtn);
-      }
-
-      backdrop.appendChild(card);
-      return backdrop;
-    }
-
-    // 2) P2P OYNA (HESAPSIZ — YALNIZCA KULLANICI ADI)
-    if (authView === 'p2p') {
-      card.innerHTML = `
-        <h2 class="modal-confirm__title">P2P Oyna</h2>
-        <div class="modal-confirm__desc">
-          Hesapsız serbest oyun (sıralama yalnızca bulut hesaplarında aktiftir).
-        </div>
-      `;
-
-      const input = document.createElement('input');
-      input.type = 'text';
-      input.className = 'settings-text-input modal-confirm__input';
-      input.placeholder = 'Kullanıcı adın (ör. Veli)';
-      input.maxLength = 18;
-      input.value =
-        profile.displayName === 'Sen' || profile.displayName === 'Oyuncu'
-          ? ''
-          : profile.displayName;
-      card.appendChild(input);
-
-      const actions = document.createElement('div');
-      actions.className = 'modal-confirm-actions';
-
-      const backBtn = document.createElement('button');
-      backBtn.type = 'button';
-      backBtn.className = 'btn modal-confirm-btn';
-      backBtn.textContent = '← Geri';
-      backBtn.addEventListener('click', () => {
-        authView = 'choose';
-        render();
-      });
-
-      const startBtn = document.createElement('button');
-      startBtn.type = 'button';
-      startBtn.className = 'btn btn--primary modal-confirm-btn';
-      startBtn.textContent = 'Başla';
-      startBtn.addEventListener('click', () => {
-        const clean = input.value.trim() || 'Oyuncu';
-        if (cloudSession) {
+        },
+        onNotify: showNotice,
+        onPasswordChanged: (session) => {
+          applyCloudSession(session);
+          showNotice('Şifren başarıyla güncellendi.');
+        },
+        onSwitchProvider: () => {
+          authView = 'login';
+          activeModal = 'first-name';
+          render();
+        },
+        onLogout: () => {
           cloudSession = null;
           cloudClient = null;
           clearCloudSession();
@@ -3453,547 +2721,29 @@ self.onmessage = (e) => {
           savedMatchCount = 0;
           profile = {
             playerId: generateUuid(),
-            displayName: clean,
+            displayName: 'Oyuncu',
             createdAt: new Date().toISOString(),
             nameChosen: true,
           };
           savePlayerProfile(profile);
-        } else {
-          profile = updatePlayerDisplayName(clean);
-        }
-        prefs = { ...prefs, playerName: profile.displayName };
-        saveUiPreferences(prefs);
-        activeModal = null;
-        render();
-        if (initialRoomParam && !roomNode) {
-          connectToRoom(initialRoomParam, false);
-        }
+          prefs = { ...prefs, playerName: profile.displayName };
+          saveUiPreferences(prefs);
+          showNotice('Hesaptan çıkış yapıldı (P2P mod).');
+          render();
+        },
+        onRenameP2P: (rawName) => {
+          profile = updatePlayerDisplayName(rawName);
+          prefs = { ...prefs, playerName: profile.displayName };
+          saveUiPreferences(prefs);
+          showNotice(`Oyuncu adı "${profile.displayName}" olarak kaydedildi.`);
+          render();
+        },
+        onOpenCloudSignIn: () => {
+          authView = 'choose';
+          activeModal = 'first-name';
+          render();
+        },
       });
-
-      actions.appendChild(backBtn);
-      actions.appendChild(startBtn);
-      card.appendChild(actions);
-      backdrop.appendChild(card);
-      return backdrop;
-    }
-
-    // 3) HESAP OLUŞTUR / GİRİŞ YAP (SAĞLAYICI -> [KAYIT PAROLASI] -> AD -> ŞİFRE)
-    const isRegister = authView === 'register';
-
-    const topRow = document.createElement('div');
-    topRow.className = 'auth-header-row';
-
-    const backBtn = document.createElement('button');
-    backBtn.type = 'button';
-    backBtn.className = 'btn btn--sm';
-    backBtn.textContent = '← Geri';
-    backBtn.addEventListener('click', () => {
-      authView = 'choose';
-      render();
-    });
-
-    const title = document.createElement('h2');
-    title.className = 'modal-confirm__title';
-    title.textContent = isRegister ? 'Hesap Oluştur' : 'Giriş Yap';
-
-    const switchBtn = document.createElement('button');
-    switchBtn.type = 'button';
-    switchBtn.className = 'btn btn--sm';
-    switchBtn.textContent = isRegister ? 'Giriş Yap' : 'Hesap Oluştur';
-    switchBtn.addEventListener('click', () => {
-      authView = isRegister ? 'login' : 'register';
-      render();
-    });
-
-    topRow.appendChild(backBtn);
-    topRow.appendChild(title);
-    topRow.appendChild(switchBtn);
-    card.appendChild(topRow);
-
-    // Proton Pass uyumu: form gönderiminde ve sağlayıcı sorgusunda DOM yerinde güncellenir
-    const form = document.createElement('form');
-    form.className = 'auth-form';
-    form.method = 'post';
-    form.action = '#';
-
-    // 1. Alan: Sağlayıcı (kısa subdomain adı veya tam URL)
-    const providerInput = document.createElement('input');
-    providerInput.type = 'text';
-    providerInput.id = 'colokey-provider';
-    providerInput.name = 'provider';
-    providerInput.className = 'settings-text-input modal-confirm__input';
-    providerInput.placeholder = 'Sağlayıcı (ör. velitegin veya tam adres)';
-    providerInput.maxLength = 140;
-    providerInput.autocomplete = 'off';
-    providerInput.spellcheck = false;
-    providerInput.value = providerInputDraft;
-    providerInput.setAttribute('data-1p-ignore', 'true');
-    providerInput.setAttribute('data-lpignore', 'true');
-    providerInput.setAttribute('data-bwignore', 'true');
-    providerInput.setAttribute('data-protonpass-ignore', 'true');
-    form.appendChild(providerInput);
-
-    const providerStatusEl = document.createElement('div');
-    providerStatusEl.className = 'auth-provider-status';
-    providerStatusEl.style.display = 'none';
-    form.appendChild(providerStatusEl);
-
-    // 2. Alan (yalnızca Kayıt Ol'da ve sunucu istiyorsa görünür): Kayıt Parolası (açık metin)
-    let regSecretInput: HTMLInputElement | null = null;
-    if (isRegister) {
-      regSecretInput = document.createElement('input');
-      regSecretInput.type = 'text';
-      regSecretInput.id = 'colokey-invite-code';
-      regSecretInput.name = 'invite-code';
-      regSecretInput.className = 'settings-text-input modal-confirm__input';
-      regSecretInput.placeholder = 'Kayıt parolası';
-      regSecretInput.maxLength = 64;
-      regSecretInput.autocomplete = 'off';
-      regSecretInput.spellcheck = false;
-      regSecretInput.style.display = 'none';
-      regSecretInput.setAttribute('data-1p-ignore', 'true');
-      regSecretInput.setAttribute('data-lpignore', 'true');
-      regSecretInput.setAttribute('data-bwignore', 'true');
-      regSecretInput.setAttribute('data-protonpass-ignore', 'true');
-      form.appendChild(regSecretInput);
-    }
-
-    // 3. Alan: Kullanıcı Adı
-    const userInput = document.createElement('input');
-    userInput.type = 'text';
-    userInput.id = 'colokey-username';
-    userInput.name = 'username';
-    userInput.className = 'settings-text-input modal-confirm__input';
-    userInput.placeholder = 'Kullanıcı adı (ör. Veli)';
-    userInput.maxLength = 18;
-    userInput.autocomplete = 'username';
-    userInput.required = true;
-    form.appendChild(userInput);
-
-    // 4. Alan: Şifre (+ Kayıt Ol'da tekrar)
-    const passField = createPasswordField({
-      id: 'colokey-password',
-      name: 'password',
-      placeholder: 'Şifre (en az 4 karakter)',
-      autocomplete: isRegister ? 'new-password' : 'current-password',
-      inputClassName: 'settings-text-input modal-confirm__input',
-    });
-    passField.input.required = true;
-    form.appendChild(passField.wrapper);
-
-    let confirmPassField: ReturnType<typeof createPasswordField> | null = null;
-    if (isRegister) {
-      confirmPassField = createPasswordField({
-        id: 'colokey-confirm-password',
-        name: 'confirm-password',
-        placeholder: 'Şifre (tekrar)',
-        autocomplete: 'new-password',
-        inputClassName: 'settings-text-input modal-confirm__input',
-      });
-      confirmPassField.input.required = true;
-      form.appendChild(confirmPassField.wrapper);
-    }
-
-    const errEl = document.createElement('div');
-    errEl.className = 'auth-error';
-    errEl.style.display = 'none';
-    form.appendChild(errEl);
-
-    const submitBtn = document.createElement('button');
-    submitBtn.type = 'submit';
-    submitBtn.className = 'btn btn--primary modal-confirm-btn';
-    submitBtn.textContent = isRegister ? 'Hesap Oluştur' : 'Giriş Yap';
-    form.appendChild(submitBtn);
-
-    let resolvedServerUrl: string | null = null;
-    let resolvedRequiresSecret = false;
-    let lastProbedRaw = '';
-    let probeSeq = 0;
-    let probeDebounce: number | null = null;
-    let busy = false;
-
-    const setFormError = (msg: string | null) => {
-      if (msg) {
-        errEl.textContent = `▲ ${msg}`;
-        errEl.style.display = 'block';
-      } else {
-        errEl.textContent = '';
-        errEl.style.display = 'none';
-      }
-    };
-
-    const setProviderStatus = (
-      kind: 'none' | 'loading' | 'ok' | 'err',
-      text = '',
-    ) => {
-      providerStatusEl.className = `auth-provider-status${
-        kind === 'ok'
-          ? ' auth-provider-status--ok'
-          : kind === 'err'
-            ? ' auth-provider-status--err'
-            : ''
-      }`;
-      providerStatusEl.textContent = text;
-      providerStatusEl.style.display = kind === 'none' ? 'none' : 'block';
-    };
-
-    const runProviderProbe = async (raw: string): Promise<string | null> => {
-      const clean = raw.trim();
-      providerInputDraft = clean;
-      if (!clean) {
-        resolvedServerUrl = null;
-        resolvedRequiresSecret = false;
-        lastProbedRaw = '';
-        setProviderStatus('none');
-        if (regSecretInput) regSecretInput.style.display = 'none';
-        return null;
-      }
-      if (clean === lastProbedRaw && resolvedServerUrl) {
-        return resolvedServerUrl;
-      }
-      const seq = ++probeSeq;
-      resolvedServerUrl = null;
-      setProviderStatus('loading', 'Sağlayıcı sorgulanıyor…');
-      const res = await probeProvider(clean);
-      if (seq !== probeSeq) return resolvedServerUrl;
-      lastProbedRaw = clean;
-      if (!res.ok) {
-        resolvedServerUrl = null;
-        resolvedRequiresSecret = false;
-        if (regSecretInput) regSecretInput.style.display = 'none';
-        setProviderStatus('err', `▲ ${res.error}`);
-        return null;
-      }
-      resolvedServerUrl = res.serverUrl;
-      resolvedRequiresSecret = res.requiresRegisterSecret;
-      saveProviderInput(clean);
-      setProviderStatus(
-        'ok',
-        `✓ Sağlayıcı bulundu: ${res.label}${res.requiresRegisterSecret && isRegister ? ' (Kayıt parolası gerekli)' : ''}`,
-      );
-      if (regSecretInput) {
-        regSecretInput.style.display = res.requiresRegisterSecret
-          ? 'block'
-          : 'none';
-      }
-      return res.serverUrl;
-    };
-
-    providerInput.addEventListener('input', () => {
-      const val = providerInput.value.trim();
-      providerInputDraft = val;
-      resolvedServerUrl = null;
-      if (probeDebounce !== null) window.clearTimeout(probeDebounce);
-      if (!val) {
-        setProviderStatus('none');
-        if (regSecretInput) regSecretInput.style.display = 'none';
-        return;
-      }
-      probeDebounce = window.setTimeout(() => {
-        probeDebounce = null;
-        void runProviderProbe(providerInput.value);
-      }, 450);
-    });
-
-    providerInput.addEventListener('blur', () => {
-      if (probeDebounce !== null) {
-        window.clearTimeout(probeDebounce);
-        probeDebounce = null;
-      }
-      if (providerInput.value.trim()) {
-        void runProviderProbe(providerInput.value);
-      }
-    });
-
-    if (providerInputDraft.trim().length > 0) {
-      void runProviderProbe(providerInputDraft);
-    }
-
-    const setFormBusy = (isBusy: boolean) => {
-      busy = isBusy;
-      submitBtn.disabled = isBusy;
-      submitBtn.textContent = isBusy
-        ? 'Bekleniyor…'
-        : isRegister
-          ? 'Hesap Oluştur'
-          : 'Giriş Yap';
-      backBtn.disabled = isBusy;
-      switchBtn.disabled = isBusy;
-    };
-
-    form.addEventListener('submit', (e) => {
-      e.preventDefault();
-      if (busy) return;
-      if (probeDebounce !== null) {
-        window.clearTimeout(probeDebounce);
-        probeDebounce = null;
-      }
-
-      void (async () => {
-        const rawProv = providerInput.value.trim();
-        if (!rawProv) {
-          setFormError('Lütfen bir sağlayıcı adı veya tam adresi girin.');
-          return;
-        }
-
-        setFormError(null);
-        setFormBusy(true);
-
-        const targetUrl =
-          resolvedServerUrl && rawProv === lastProbedRaw
-            ? resolvedServerUrl
-            : await runProviderProbe(rawProv);
-
-        if (!targetUrl) {
-          setFormBusy(false);
-          setFormError(
-            'Sağlayıcı bulunamadı. Lütfen sağlayıcının tam adresini girin.',
-          );
-          return;
-        }
-
-        const username = userInput.value.trim();
-        const password = passField.input.value;
-        const confirmPassword = confirmPassField?.input.value ?? '';
-        const registerSecret = regSecretInput?.value.trim() ?? '';
-
-        if (isRegister && resolvedRequiresSecret && !registerSecret) {
-          setFormBusy(false);
-          setFormError('Bu sağlayıcı için kayıt parolası gereklidir.');
-          return;
-        }
-        if (username.length < 2) {
-          setFormBusy(false);
-          setFormError('Kullanıcı adı en az 2 karakter olmalıdır.');
-          return;
-        }
-        if (password.length < 4) {
-          setFormBusy(false);
-          setFormError('Şifre en az 4 karakter olmalıdır.');
-          return;
-        }
-        if (isRegister && password !== confirmPassword) {
-          setFormBusy(false);
-          setFormError('Şifreler eşleşmiyor.');
-          return;
-        }
-
-        const client = new CloudSyncClient({ baseUrl: targetUrl });
-        const res = isRegister
-          ? await client.register({ username, password, registerSecret })
-          : await client.login({ username, password });
-
-        setFormBusy(false);
-        if (!res.ok) {
-          setFormError(res.error);
-          return;
-        }
-
-        applyCloudSession(res.session);
-        activeModal = null;
-        showNotice(`Hoş geldin, ${res.session.displayName}!`);
-        runCloudSync();
-        render();
-        if (initialRoomParam && !roomNode) {
-          connectToRoom(initialRoomParam, false);
-        }
-      })();
-    });
-
-    card.appendChild(form);
-    backdrop.appendChild(card);
-    return backdrop;
-  };
-
-  const renderProfileModal = (): HTMLElement => {
-    const backdrop = document.createElement('div');
-    backdrop.className = 'modal-backdrop';
-    backdrop.addEventListener('click', (e) => {
-      if (e.target === backdrop) {
-        activeModal = null;
-        render();
-      }
-    });
-
-    const card = document.createElement('div');
-    card.className = 'modal-card modal-card--narrow';
-
-    const head = document.createElement('div');
-    head.className = 'modal-card__head';
-    head.innerHTML = `<h2 class="modal-card__title">${
-      cloudSession ? 'Profil' : 'P2P Profili'
-    }</h2>`;
-    const closeBtn = document.createElement('button');
-    closeBtn.type = 'button';
-    closeBtn.className = 'btn';
-    closeBtn.textContent = 'Kapat';
-    closeBtn.addEventListener('click', () => {
-      activeModal = null;
-      render();
-    });
-    head.appendChild(closeBtn);
-    card.appendChild(head);
-
-    const meta = document.createElement('div');
-    meta.className = 'profile-meta-row';
-    if (cloudSession) {
-      const provLabel = formatProviderShortLabel(cloudSession.serverUrl);
-      meta.innerHTML = `
-        <span>Hesap: <strong>${cloudSession.displayName}</strong> <span class="account-badge">${provLabel}</span></span>
-        <strong>${savedMatchCount} kayıtlı maç</strong>
-      `;
-    } else {
-      meta.innerHTML = `
-        <span>Mod: <strong>P2P (Hesapsız · Sıralamasız)</strong></span>
-        <strong>${profile.displayName}</strong>
-      `;
-    }
-    card.appendChild(meta);
-
-    if (cloudSession) {
-      // Şifre değiştirme bölümü
-      const pwSection = document.createElement('div');
-      pwSection.className = 'settings-section';
-      pwSection.innerHTML = `<div class="settings-section__title">Şifre Değiştir</div>`;
-
-      const pwRow = document.createElement('div');
-      pwRow.className = 'profile-password-row';
-
-      const curPwField = createPasswordField({
-        id: 'colokey-current-password',
-        name: 'current-password',
-        placeholder: 'Mevcut şifre',
-        autocomplete: 'current-password',
-      });
-
-      const newPwField = createPasswordField({
-        id: 'colokey-new-password',
-        name: 'new-password',
-        placeholder: 'Yeni şifre (en az 4 karakter)',
-        autocomplete: 'new-password',
-      });
-
-      const changePwBtn = document.createElement('button');
-      changePwBtn.type = 'button';
-      changePwBtn.className = 'btn btn--primary';
-      changePwBtn.textContent = 'Şifreyi Değiştir';
-      changePwBtn.addEventListener('click', () => {
-        if (!cloudSession || !cloudClient) return;
-        const currentPassword = curPwField.input.value;
-        const newPassword = newPwField.input.value;
-        if (currentPassword.length < 4 || newPassword.length < 4) {
-          showNotice('Mevcut ve yeni şifre en az 4 karakter olmalıdır.');
-          return;
-        }
-        changePwBtn.disabled = true;
-        void cloudClient
-          .changePassword(cloudSession.token, { currentPassword, newPassword })
-          .then((res) => {
-            changePwBtn.disabled = false;
-            if (!res.ok) {
-              showNotice(res.error);
-              return;
-            }
-            applyCloudSession(res.session);
-            curPwField.input.value = '';
-            newPwField.input.value = '';
-            showNotice('Şifren başarıyla güncellendi.');
-          });
-      });
-
-      pwRow.appendChild(curPwField.wrapper);
-      pwRow.appendChild(newPwField.wrapper);
-      pwRow.appendChild(changePwBtn);
-      pwSection.appendChild(pwRow);
-      card.appendChild(pwSection);
-
-      const acctActions = document.createElement('div');
-      acctActions.className = 'profile-actions-grid';
-
-      const switchProvBtn = document.createElement('button');
-      switchProvBtn.type = 'button';
-      switchProvBtn.className = 'btn';
-      switchProvBtn.textContent = 'Sağlayıcı / Hesap Değiştir';
-      switchProvBtn.addEventListener('click', () => {
-        authView = 'login';
-        activeModal = 'first-name';
-        render();
-      });
-
-      const logoutBtn = document.createElement('button');
-      logoutBtn.type = 'button';
-      logoutBtn.className = 'btn';
-      logoutBtn.textContent = 'Çıkış Yap (P2P Moda Geç)';
-      logoutBtn.addEventListener('click', () => {
-        cloudSession = null;
-        cloudClient = null;
-        clearCloudSession();
-        matchStore = createDefaultMatchStore();
-        cachedMatchRecords = [];
-        savedMatchCount = 0;
-        profile = {
-          playerId: generateUuid(),
-          displayName: 'Oyuncu',
-          createdAt: new Date().toISOString(),
-          nameChosen: true,
-        };
-        savePlayerProfile(profile);
-        prefs = { ...prefs, playerName: profile.displayName };
-        saveUiPreferences(prefs);
-        showNotice('Hesaptan çıkış yapıldı (P2P mod).');
-        render();
-      });
-
-      acctActions.appendChild(switchProvBtn);
-      acctActions.appendChild(logoutBtn);
-      card.appendChild(acctActions);
-    } else {
-      const nameRow = document.createElement('div');
-      nameRow.className = 'lobby-join-row';
-      const nameInput = document.createElement('input');
-      nameInput.type = 'text';
-      nameInput.className = 'settings-text-input';
-      nameInput.maxLength = 18;
-      nameInput.value = profile.displayName;
-      const renameBtn = document.createElement('button');
-      renameBtn.type = 'button';
-      renameBtn.className = 'btn btn--primary';
-      renameBtn.textContent = 'Adı Kaydet';
-      renameBtn.addEventListener('click', () => {
-        profile = updatePlayerDisplayName(nameInput.value);
-        prefs = { ...prefs, playerName: profile.displayName };
-        saveUiPreferences(prefs);
-        showNotice(`Oyuncu adı "${profile.displayName}" olarak kaydedildi.`);
-        render();
-      });
-      nameRow.appendChild(nameInput);
-      nameRow.appendChild(renameBtn);
-      card.appendChild(nameRow);
-
-      const signInBtn = document.createElement('button');
-      signInBtn.type = 'button';
-      signInBtn.className = 'btn btn--primary';
-      signInBtn.textContent = 'Bulut Sağlayıcıya Giriş Yap / Hesap Oluştur';
-      signInBtn.addEventListener('click', () => {
-        authView = 'choose';
-        activeModal = 'first-name';
-        render();
-      });
-      card.appendChild(signInBtn);
-    }
-
-    backdrop.appendChild(card);
-    return backdrop;
-  };
-
-  // --- MENÜ PENCERELERİ (PUAN TABLOSU, AYARLAR, ÇIKIŞ ONAYI) ---
-  const renderActiveModal = (): HTMLElement | null => {
-    if (activeModal === 'first-name') {
-      return renderFirstNameModal();
-    }
-
-    if (activeModal === 'profile') {
-      return renderProfileModal();
     }
 
     if (activeModal === 'stats') {
@@ -4050,128 +2800,41 @@ self.onmessage = (e) => {
     }
 
     if (activeModal === 'open') {
-      return renderOpenModal();
+      return renderOpenModalOverlay();
     }
 
     const activeMatch = getActiveMatch();
     if (activeModal === 'scores' && activeMatch) {
-      const backdrop = document.createElement('div');
-      backdrop.className = 'modal-backdrop';
-      backdrop.addEventListener('click', (e) => {
-        if (e.target === backdrop) {
+      return renderScoresModal({
+        match: activeMatch,
+        getSeatName,
+        onClose: () => {
           activeModal = null;
           render();
-        }
+        },
       });
-
-      const card = document.createElement('div');
-      card.className = 'modal-card';
-
-      const head = document.createElement('div');
-      head.className = 'modal-card__head';
-      head.innerHTML = `<h2 class="modal-card__title">Puan Tablosu</h2>`;
-      const closeBtn = document.createElement('button');
-      closeBtn.type = 'button';
-      closeBtn.className = 'btn';
-      closeBtn.textContent = 'Kapat';
-      closeBtn.addEventListener('click', () => {
-        activeModal = null;
-        render();
-      });
-      head.appendChild(closeBtn);
-      card.appendChild(head);
-
-      const table = document.createElement('table');
-      table.className = 'score-table';
-      const hands = activeMatch.completedHands;
-      table.innerHTML = `
-        <thead>
-          <tr>
-            <th>El</th>
-            ${SEATS.map((s) => `<th>${getSeatName(s)}</th>`).join('')}
-          </tr>
-        </thead>
-        <tbody>
-          ${
-            hands.length === 0
-              ? `<tr><td colspan="5">Henüz tamamlanan el yok.</td></tr>`
-              : hands
-                  .map(
-                    (hr) => `
-                  <tr>
-                    <td>${hr.handNumber}. El</td>
-                    ${SEATS.map((s) => `<td>${hr.scoresBySeat[s]}</td>`).join('')}
-                  </tr>
-                `,
-                  )
-                  .join('')
-          }
-          <tr class="score-table__total-row">
-            <td><strong>Toplam</strong></td>
-            ${SEATS.map((s) => `<td><strong>${activeMatch.scores[s]}</strong></td>`).join('')}
-          </tr>
-        </tbody>
-      `;
-      card.appendChild(table);
-      backdrop.appendChild(card);
-      return backdrop;
     }
 
     if (activeModal === 'confirm-exit') {
-      const backdrop = document.createElement('div');
-      backdrop.className = 'modal-backdrop';
-      backdrop.addEventListener('click', (e) => {
-        if (e.target === backdrop) {
+      return renderConfirmExitModal({
+        isMultiplayer: isMultiplayer(),
+        onStay: () => {
           activeModal = null;
           render();
-        }
+        },
+        onExit: () => {
+          clearBotTimer();
+          soloMatch = null;
+          teardownRoom(true);
+          activeModal = null;
+          meldPanelSeat = null;
+          ambiguousLayoff = null;
+          menuOpen = false;
+          votesOpen = false;
+          screen = 'lobby';
+          render();
+        },
       });
-
-      const card = document.createElement('div');
-      card.className = 'modal-card modal-card--confirm';
-      card.innerHTML = `
-        <h2 class="modal-confirm__title">${isMultiplayer() ? 'Odadan Çıkış' : 'Masadan Çıkış'}</h2>
-        <div class="modal-confirm__desc">${
-          isMultiplayer()
-            ? 'Odadan çıkıp ana lobiye dönmek istediğine emin misin?'
-            : 'Oyundan çıkıp lobiye dönmek istediğine emin misin?'
-        }</div>
-      `;
-
-      const actions = document.createElement('div');
-      actions.className = 'modal-confirm-actions';
-
-      const cancelBtn = document.createElement('button');
-      cancelBtn.type = 'button';
-      cancelBtn.className = 'btn modal-confirm-btn';
-      cancelBtn.textContent = 'Kal';
-      cancelBtn.addEventListener('click', () => {
-        activeModal = null;
-        render();
-      });
-
-      const okBtn = document.createElement('button');
-      okBtn.type = 'button';
-      okBtn.className = 'btn btn--primary modal-confirm-btn';
-      okBtn.textContent = 'Çık';
-      okBtn.addEventListener('click', () => {
-        clearBotTimer();
-        soloMatch = null;
-        teardownRoom(true);
-        activeModal = null;
-        meldPanelSeat = null;
-        ambiguousLayoff = null;
-        menuOpen = false;
-        votesOpen = false;
-        screen = 'lobby';
-        render();
-      });
-
-      actions.appendChild(cancelBtn);
-      actions.appendChild(okBtn);
-      card.appendChild(actions);
-      backdrop.appendChild(card);
-      return backdrop;
     }
 
     return null;
@@ -4229,12 +2892,12 @@ self.onmessage = (e) => {
 
     if (screen === 'game') {
       // Per paneli overlay katmanında çizilir: video oynatıcının üstünde, ıstaka görünür/kullanılabilir kalır
-      const panel = renderMeldPanel();
+      const panel = renderMeldPanelOverlay();
       if (panel) {
         overlayLayer.appendChild(panel);
       }
 
-      const endOverlay = renderHandOrMatchOverModal();
+      const endOverlay = renderHandOrMatchOverOverlay();
       if (endOverlay) {
         overlayLayer.appendChild(endOverlay);
       }
@@ -4301,7 +2964,7 @@ self.onmessage = (e) => {
       selfTag.classList.toggle('self-rack-tag--active', isMyTurn);
       selfTag.innerHTML = `
         ${isMyTurn ? '<span class="self-rack-tag__arrow">▶</span>' : ''}
-        <span>${getSeatName(mySeat)}</span>
+        <span>${escapeHtml(getSeatName(mySeat))}</span>
         <span class="self-rack-tag__score" title="Oda puanı">${m.scores[mySeat]}p</span>
         <span class="self-rack-tag__count" title="Elindeki taş sayısı">${h.hands[mySeat].length}</span>
         ${isStarter ? `<span class="self-rack-tag__dice" title="Eli başlatan">${DICE_SVG}</span>` : ''}
@@ -4344,9 +3007,9 @@ self.onmessage = (e) => {
       let connectingHintText: string | null = null;
       if (connectingRoomCode && !currentRoomState) {
         if (transportStatus === 'open') {
-          connectingStatusText = `Oda <strong>${connectingRoomCode}</strong>: Sinyal sunucusu hazır, odadaki cihazlarla doğrudan bağlantı kuruluyor… (${elapsedSec} sn)`;
+          connectingStatusText = `Oda ${connectingRoomCode}: Sinyal sunucusu hazır, odadaki cihazlarla doğrudan bağlantı kuruluyor… (${elapsedSec} sn)`;
         } else {
-          connectingStatusText = `Oda <strong>${connectingRoomCode}</strong>: Sinyal sunucusuna bağlanılıyor… (${elapsedSec} sn)`;
+          connectingStatusText = `Oda ${connectingRoomCode}: Sinyal sunucusuna bağlanılıyor… (${elapsedSec} sn)`;
         }
         if (isIceFailed || elapsedSec >= 8) {
           connectingHintText =
@@ -4457,6 +3120,7 @@ self.onmessage = (e) => {
                 seat,
                 displayName: profile.displayName,
                 peerId: roomNode.peerId,
+                providerUrl: cloudSession?.serverUrl ?? null,
               })
               .then((res) => {
                 if (!res.ok && res.error) showNotice(res.error);

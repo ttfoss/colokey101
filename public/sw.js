@@ -1,4 +1,4 @@
-const CACHE_NAME = 'colokey101-v1';
+const CACHE_NAME = 'colokey101-v2';
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -7,6 +7,14 @@ const CORE_ASSETS = [
   './icons/icon-192.png',
   './icons/icon-512.png',
 ];
+
+function createOfflineResponse() {
+  return new Response('Çevrimdışı — kaynak önbellekte bulunamadı.', {
+    status: 503,
+    statusText: 'Service Unavailable',
+    headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+  });
+}
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -44,11 +52,17 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(
       fetch(req)
         .then((res) => {
-          const copy = res.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put('./index.html', copy));
+          if (res && res.ok) {
+            const copy = res.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put('./index.html', copy));
+          }
           return res;
         })
-        .catch(() => caches.match('./index.html')),
+        .catch(() =>
+          caches
+            .match('./index.html')
+            .then((cached) => cached ?? createOfflineResponse()),
+        ),
     );
     return;
   }
@@ -63,7 +77,7 @@ self.addEventListener('fetch', (event) => {
           }
           return res;
         })
-        .catch(() => cached);
+        .catch(() => cached ?? createOfflineResponse());
 
       return cached || networkFetch;
     }),

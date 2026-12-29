@@ -261,8 +261,17 @@ describe('Madde 7: Başkası hamle yaparken ıstakada sürükleme kesilmemeli', 
 
   beforeEach(() => {
     vi.useFakeTimers();
-    // dealerSeat = 0 -> startingSeat = 1 (Bot 1 başlar!)
-    vi.spyOn(Math, 'random').mockReturnValue(0.01);
+    // İlk çağrı dealerSeat = 0 -> startingSeat = 1 (Bot 1 başlar!), kalanı deterministik gerçekçi karıştırma
+    let seed = 1234567;
+    let firstCall = true;
+    vi.spyOn(Math, 'random').mockImplementation(() => {
+      if (firstCall) {
+        firstCall = false;
+        return 0.01;
+      }
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      return seed / 0x100000000;
+    });
   });
 
   afterEach(() => {

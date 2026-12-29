@@ -39,7 +39,7 @@ TypeScript + Vite ile 4 kişilik, Türkçe, sabit `1280×720` ölçeklenen gerç
 ---
 
 ## Temel Gereksinimler ve Modülerlik
-- **Modülerlik:** Ortak taş mantığı (106 taş, gösterge, okey, sahte okey, seri/grup/çift doğrulama) `src/core/` altında, 101 Okey kural ve puanlama motoru `src/modes/okey-101/` altında ayrılmıştır. `12-13-1` standart ayarda AÇIKTIR (`12-13-1 = 26` puan, 1'in puanı 1'dir, 13 ile biten seriye 1 işlenebilir ve işlek taş sayılır); `13-1-2` geçersizdir.
+- **Modülerlik:** Ortak taş mantığı (106 taş, gösterge, okey, sahte okey, seri/grup/çift doğrulama) `src/core/` altında, 101 Okey kural ve puanlama motoru `src/modes/okey-101/` altında ayrılmıştır. `12-13-1` standart ayarda AÇIKTIR (`13`'ten sonra sonda gelen `1` taşı `14` puan sayılır: `12-13-1 = 39`, `10-11-12-13-1 = 60`; elde kalan veya işlek atılan `1` yine `1` puandır; 13 ile biten seriye 1 işlenebilir ve işlek taş sayılır); `13-1-2` geçersizdir.
 - **Çok Oyunculu (Aşama 4 — Eşler Arası Ağ ve Yürütücü):** PeerJS üzerinden herkes birbirine doğrudan bağlanır; yetkili host yoktur (ayrıntılar Bölüm C'de).
 
 ---

@@ -1,6 +1,9 @@
 import { MatchRecord } from '../match/types';
+import { escapeHtml } from './html';
 import {
   EntityScoreSeries,
+  LeaderboardModeFilter,
+  LeaderboardSortBy,
   buildIndividualLeaderboard,
   buildIndividualScoreSeries,
   buildTeamLeaderboard,
@@ -13,20 +16,28 @@ export type StatsTab = 'individual' | 'team' | 'h2h' | 'chart';
 
 export interface StatsModalState {
   tab: StatsTab;
+  individualFilter: LeaderboardModeFilter;
+  individualSortBy: LeaderboardSortBy;
+  teamSortBy: LeaderboardSortBy;
   h2hKind: 'player' | 'team';
   h2hIdA: string;
   h2hIdB: string;
   chartKind: 'individual' | 'team';
+  chartMetric: 'avg' | 'total';
   hiddenSeriesIds: Set<string>;
 }
 
 export function createInitialStatsModalState(): StatsModalState {
   return {
     tab: 'individual',
+    individualFilter: 'all',
+    individualSortBy: 'avg_score',
+    teamSortBy: 'avg_score',
     h2hKind: 'player',
     h2hIdA: '',
     h2hIdB: '',
     chartKind: 'individual',
+    chartMetric: 'avg',
     hiddenSeriesIds: new Set<string>(),
   };
 }
@@ -59,14 +70,6 @@ function fmtScore(n: number): string {
   return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
 }
 
-function escapeHtml(s: string): string {
-  return s
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
-
 function renderSvgChart(
   seriesList: readonly EntityScoreSeries[],
   state: StatsModalState,
@@ -80,6 +83,7 @@ function renderSvgChart(
     return wrap;
   }
 
+  const useTotal = state.chartMetric === 'total';
   let maxMatches = 1;
   let minVal = Number.POSITIVE_INFINITY;
   let maxVal = Number.NEGATIVE_INFINITY;
@@ -87,7 +91,7 @@ function renderSvgChart(
   for (const s of visible) {
     if (s.points.length > maxMatches) maxMatches = s.points.length;
     for (const pt of s.points) {
-      const v = pt.runningAverage;
+      const v = useTotal ? pt.cumulativeTotal : pt.runningAverage;
       if (v < minVal) minVal = v;
       if (v > maxVal) maxVal = v;
     }
@@ -152,12 +156,15 @@ function renderSvgChart(
 
   visible.forEach((s, idx) => {
     const st = CHART_STYLES[idx % CHART_STYLES.length]!;
-    const coords = s.points.map((pt) => ({
-      x: xOf(pt.matchIndex),
-      y: yOf(pt.runningAverage),
-      v: pt.runningAverage,
-      pt,
-    }));
+    const coords = s.points.map((pt) => {
+      const val = useTotal ? pt.cumulativeTotal : pt.runningAverage;
+      return {
+        x: xOf(pt.matchIndex),
+        y: yOf(val),
+        v: val,
+        pt,
+      };
+    });
 
     if (coords.length >= 2) {
       const pathD = coords
@@ -169,14 +176,15 @@ function renderSvgChart(
     for (const c of coords) {
       const cx = c.x.toFixed(1);
       const cy = c.y.toFixed(1);
+      const metricTag = useTotal ? 'toplam' : 'ort';
       if (st.shape === 'circle') {
-        seriesSvg += `<circle cx="${cx}" cy="${cy}" r="4.5" fill="${st.color}" stroke="#162533" stroke-width="1.4"><title>${escapeHtml(s.label)} · ${c.pt.matchIndex}. maç ort: ${fmtScore(c.v)}</title></circle>`;
+        seriesSvg += `<circle cx="${cx}" cy="${cy}" r="4.5" fill="${st.color}" stroke="#162533" stroke-width="1.4"><title>${escapeHtml(s.label)} · ${c.pt.matchIndex}. maç ${metricTag}: ${fmtScore(c.v)}</title></circle>`;
       } else if (st.shape === 'square') {
-        seriesSvg += `<rect x="${(c.x - 4).toFixed(1)}" y="${(c.y - 4).toFixed(1)}" width="8" height="8" fill="${st.color}" stroke="#162533" stroke-width="1.4"><title>${escapeHtml(s.label)} · ${c.pt.matchIndex}. maç ort: ${fmtScore(c.v)}</title></rect>`;
+        seriesSvg += `<rect x="${(c.x - 4).toFixed(1)}" y="${(c.y - 4).toFixed(1)}" width="8" height="8" fill="${st.color}" stroke="#162533" stroke-width="1.4"><title>${escapeHtml(s.label)} · ${c.pt.matchIndex}. maç ${metricTag}: ${fmtScore(c.v)}</title></rect>`;
       } else if (st.shape === 'triangle') {
-        seriesSvg += `<polygon points="${cx},${(c.y - 5.5).toFixed(1)} ${(c.x - 5).toFixed(1)},${(c.y + 4.5).toFixed(1)} ${(c.x + 5).toFixed(1)},${(c.y + 4.5).toFixed(1)}" fill="${st.color}" stroke="#162533" stroke-width="1.2"><title>${escapeHtml(s.label)} · ${c.pt.matchIndex}. maç ort: ${fmtScore(c.v)}</title></polygon>`;
+        seriesSvg += `<polygon points="${cx},${(c.y - 5.5).toFixed(1)} ${(c.x - 5).toFixed(1)},${(c.y + 4.5).toFixed(1)} ${(c.x + 5).toFixed(1)},${(c.y + 4.5).toFixed(1)}" fill="${st.color}" stroke="#162533" stroke-width="1.2"><title>${escapeHtml(s.label)} · ${c.pt.matchIndex}. maç ${metricTag}: ${fmtScore(c.v)}</title></polygon>`;
       } else {
-        seriesSvg += `<polygon points="${cx},${(c.y - 5.5).toFixed(1)} ${(c.x + 5.5).toFixed(1)},${cy} ${cx},${(c.y + 5.5).toFixed(1)} ${(c.x - 5.5).toFixed(1)},${cy}" fill="${st.color}" stroke="#162533" stroke-width="1.2"><title>${escapeHtml(s.label)} · ${c.pt.matchIndex}. maç ort: ${fmtScore(c.v)}</title></polygon>`;
+        seriesSvg += `<polygon points="${cx},${(c.y - 5.5).toFixed(1)} ${(c.x + 5.5).toFixed(1)},${cy} ${cx},${(c.y + 5.5).toFixed(1)} ${(c.x - 5.5).toFixed(1)},${cy}" fill="${st.color}" stroke="#162533" stroke-width="1.2"><title>${escapeHtml(s.label)} · ${c.pt.matchIndex}. maç ${metricTag}: ${fmtScore(c.v)}</title></polygon>`;
       }
     }
 
@@ -202,10 +210,10 @@ function renderSvgChart(
 
   wrap.innerHTML = `
     <div class="stats-chart-axis-hint">
-      <span>▲ Daha iyi (düşük ortalama puan)</span>
-      <span>Maç başı ortalama puan gidişi</span>
+      <span>▲ Daha iyi (${useTotal ? 'düşük toplam puan' : 'düşük ortalama puan'})</span>
+      <span>${useTotal ? 'Maç maç kümülatif toplam puan gidişi' : 'Maç başı ortalama puan gidişi'}</span>
     </div>
-    <svg class="stats-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="colokey101 Ortalama Puan Grafiği">
+    <svg class="stats-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="colokey101 Puan Grafiği">
       ${gridSvg}
       ${seriesSvg}
     </svg>
@@ -268,11 +276,54 @@ export function renderStatsModal(params: RenderStatsModalParams): HTMLDivElement
   const body = document.createElement('div');
   body.className = 'stats-body';
 
-  // --- 1) SADE GENEL SIRALAMA (ORTALAMA PUAN — EN KÜÇÜK EN ÜSTTE) ---
+  // --- 1) GENEL SIRALAMA (FİLTRE + SIRALAMA SEÇENEKLERİYLE) ---
   if (state.tab === 'individual') {
+    const toolbar = document.createElement('div');
+    toolbar.className = 'stats-toolbar';
+
+    const filterGroup = document.createElement('div');
+    filterGroup.className = 'stats-btn-group';
+    for (const f of [
+      { id: 'all' as const, label: 'Tümü' },
+      { id: 'unpaired' as const, label: 'Eşsiz' },
+      { id: 'paired' as const, label: 'Eşli' },
+    ]) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = `btn btn--sm${state.individualFilter === f.id ? ' btn--primary' : ''}`;
+      b.textContent = f.label;
+      b.addEventListener('click', () => {
+        state.individualFilter = f.id;
+        onStateChange();
+      });
+      filterGroup.appendChild(b);
+    }
+
+    const sortGroup = document.createElement('div');
+    sortGroup.className = 'stats-btn-group';
+    for (const sOpt of [
+      { id: 'avg_score' as const, label: 'Ortalama' },
+      { id: 'total_score' as const, label: 'Toplam' },
+      { id: 'win_rate' as const, label: 'Galibiyet %' },
+    ]) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = `btn btn--sm${state.individualSortBy === sOpt.id ? ' btn--primary' : ''}`;
+      b.textContent = sOpt.label;
+      b.addEventListener('click', () => {
+        state.individualSortBy = sOpt.id;
+        onStateChange();
+      });
+      sortGroup.appendChild(b);
+    }
+
+    toolbar.appendChild(filterGroup);
+    toolbar.appendChild(sortGroup);
+    body.appendChild(toolbar);
+
     const rows = buildIndividualLeaderboard(records, {
-      filter: 'all',
-      sortBy: 'avg_score',
+      filter: state.individualFilter,
+      sortBy: state.individualSortBy,
     });
 
     if (rows.length === 0) {
@@ -322,9 +373,32 @@ export function renderStatsModal(params: RenderStatsModalParams): HTMLDivElement
     }
   }
 
-  // --- 2) SADE TAKIM SIRALAMASI ---
+  // --- 2) TAKIM SIRALAMASI ---
   if (state.tab === 'team') {
-    const rows = buildTeamLeaderboard(records, { sortBy: 'avg_score' });
+    const toolbar = document.createElement('div');
+    toolbar.className = 'stats-toolbar';
+
+    const sortGroup = document.createElement('div');
+    sortGroup.className = 'stats-btn-group';
+    for (const sOpt of [
+      { id: 'avg_score' as const, label: 'Ortalama' },
+      { id: 'total_score' as const, label: 'Toplam' },
+      { id: 'win_rate' as const, label: 'Galibiyet %' },
+    ]) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = `btn btn--sm${state.teamSortBy === sOpt.id ? ' btn--primary' : ''}`;
+      b.textContent = sOpt.label;
+      b.addEventListener('click', () => {
+        state.teamSortBy = sOpt.id;
+        onStateChange();
+      });
+      sortGroup.appendChild(b);
+    }
+    toolbar.appendChild(sortGroup);
+    body.appendChild(toolbar);
+
+    const rows = buildTeamLeaderboard(records, { sortBy: state.teamSortBy });
     if (rows.length === 0) {
       const empty = document.createElement('div');
       empty.className = 'stats-empty';
@@ -394,6 +468,24 @@ export function renderStatsModal(params: RenderStatsModalParams): HTMLDivElement
       kindGroup.appendChild(b);
     }
     toolbar.appendChild(kindGroup);
+
+    const metricGroup = document.createElement('div');
+    metricGroup.className = 'stats-btn-group';
+    for (const mOpt of [
+      { id: 'avg' as const, label: 'Ortalama' },
+      { id: 'total' as const, label: 'Toplam' },
+    ]) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = `btn btn--sm${state.chartMetric === mOpt.id ? ' btn--primary' : ''}`;
+      b.textContent = mOpt.label;
+      b.addEventListener('click', () => {
+        state.chartMetric = mOpt.id;
+        onStateChange();
+      });
+      metricGroup.appendChild(b);
+    }
+    toolbar.appendChild(metricGroup);
     body.appendChild(toolbar);
 
     const options =
@@ -530,6 +622,24 @@ export function renderStatsModal(params: RenderStatsModalParams): HTMLDivElement
       kindGroup.appendChild(b);
     }
     toolbar.appendChild(kindGroup);
+
+    const metricGroup = document.createElement('div');
+    metricGroup.className = 'stats-btn-group';
+    for (const mOpt of [
+      { id: 'avg' as const, label: 'Ortalama' },
+      { id: 'total' as const, label: 'Toplam' },
+    ]) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = `btn btn--sm${state.chartMetric === mOpt.id ? ' btn--primary' : ''}`;
+      b.textContent = mOpt.label;
+      b.addEventListener('click', () => {
+        state.chartMetric = mOpt.id;
+        onStateChange();
+      });
+      metricGroup.appendChild(b);
+    }
+    toolbar.appendChild(metricGroup);
     body.appendChild(toolbar);
 
     const seriesList =

@@ -8,6 +8,7 @@ import {
   TileNumber,
 } from '../src/core/types';
 import { WindowLike, installBackGuard } from '../src/ui/backGuard';
+import { escapeHtml } from '../src/ui/html';
 import {
   RACK_COLS,
   createEmptyRackSlots,
@@ -858,5 +859,12 @@ describe('YouTube Gömülü Oynatıcı URL Çözümleme ve Canlı Senkron', () =
     expect(formatYouTubeQualityLabel('hd720')).toBe('720p');
     expect(formatYouTubeQualityLabel('tiny')).toBe('144p');
     expect(formatYouTubeQualityLabel('unknown')).toBeNull();
+  });
+
+  it('escapeHtml tüm HTML özel karakterlerini güvenli biçimde kaçışlar (XSS koruması)', () => {
+    expect(escapeHtml(`<img src=x onerror="alert('1')">&`)).toBe(
+      '&lt;img src=x onerror=&quot;alert(&#39;1&#39;)&quot;&gt;&amp;',
+    );
+    expect(escapeHtml('Veli & Sema')).toBe('Veli &amp; Sema');
   });
 });

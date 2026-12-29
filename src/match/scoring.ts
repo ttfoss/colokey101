@@ -57,12 +57,22 @@ export type MatchRecordIntegrityResult =
   | { readonly ok: true; readonly record: MatchRecord }
   | { readonly ok: false; readonly reason: string };
 
+export interface VerifyMatchRecordOptions {
+  readonly requireHands?: boolean;
+  readonly requireHash?: boolean;
+}
+
+function isValidSeatIndex(value: unknown): value is SeatIndex {
+  return value === 0 || value === 1 || value === 2 || value === 3;
+}
+
 /**
  * Madde 32: Maç kaydının şema, SHA-256 özet ve matematiksel el-toplam tutarlılığını doğrular.
  * Bozuk, eksik veya içeriği değiştirilmiş kayıtlar reddedilir.
  */
 export function verifyMatchRecordIntegrity(
   raw: unknown,
+  options?: VerifyMatchRecordOptions,
 ): MatchRecordIntegrityResult {
   if (typeof raw !== 'object' || raw === null) {
     return { ok: false, reason: 'Kayıt nesnesi geçersiz.' };
@@ -111,7 +121,10 @@ export function verifyMatchRecordIntegrity(
         : r.config.okey101?.ranked ?? true,
   };
 
-  // 1) SHA-256 mühür doğrulaması (varsa birebir tutmak zorundadır)
+  // 1) SHA-256 mühür doğrulaması (varsa veya zorunluysa birebir tutmak zorundadır)
+  if (options?.requireHash && r.recordHash === undefined) {
+    return { ok: false, reason: 'Kayıt özeti (recordHash) eksik.' };
+  }
   if (r.recordHash !== undefined) {
     if (typeof r.recordHash !== 'string' || r.recordHash.length !== 64) {
       return { ok: false, reason: 'Kayıt özeti (recordHash) biçimi geçersiz.' };
@@ -123,6 +136,9 @@ export function verifyMatchRecordIntegrity(
   }
 
   // 2) El toplamları ile maç toplam puanı ve ceza toplamı tutarlılığı
+  if (options?.requireHands && r.hands.length === 0) {
+    return { ok: false, reason: 'En az bir el kaydı bulunmalıdır.' };
+  }
   if (r.hands.length > 0) {
     const handScoreSums: [number, number, number, number] = [0, 0, 0, 0];
     const handPenaltySums: [number, number, number, number] = [0, 0, 0, 0];
@@ -178,21 +194,44 @@ export function verifyMatchRecordIntegrity(
       return { ok: false, reason: 'Eşli maçta 2 takım kaydı bulunmalıdır.' };
     }
     const teamTotals: number[] = [];
+    const coveredSeats = new Set<number>();
     for (const team of r.teams) {
       if (!team || !Array.isArray(team.seats) || team.seats.length !== 2) {
         return { ok: false, reason: 'Takım koltuk bilgisi bozuk.' };
       }
       const [sA, sB] = team.seats;
+      if (
+        !isValidSeatIndex(sA) ||
+        !isValidSeatIndex(sB) ||
+        sA === sB ||
+        coveredSeats.has(sA) ||
+        coveredSeats.has(sB)
+      ) {
+        return { ok: false, reason: 'Takım koltuk indeksleri geçersiz veya çakışıyor.' };
+      }
+      coveredSeats.add(sA);
+      coveredSeats.add(sB);
       const expectedTotal = r.players[sA].totalScore + r.players[sB].totalScore;
       if (team.totalScore !== expectedTotal) {
         return { ok: false, reason: 'Takım puanı iki eşin puan toplamıyla uyuşmuyor.' };
       }
       teamTotals.push(team.totalScore);
     }
+    if (coveredSeats.size !== 4) {
+      return { ok: false, reason: 'Takımlar 4 koltuğun tamamını kapsamalıdır.' };
+    }
     const minTeam = Math.min(teamTotals[0]!, teamTotals[1]!);
     for (const team of r.teams) {
-      if (team.isWinner !== (team.totalScore === minTeam)) {
+      const expectedWin = team.totalScore === minTeam;
+      if (team.isWinner !== expectedWin) {
         return { ok: false, reason: 'Takım galibiyet işareti puanla uyuşmuyor.' };
+      }
+      const [sA, sB] = team.seats;
+      if (
+        r.players[sA].isWinner !== expectedWin ||
+        r.players[sB].isWinner !== expectedWin
+      ) {
+        return { ok: false, reason: 'Eşli maçta oyuncu galibiyet işareti takımla uyuşmuyor.' };
       }
     }
   } else {

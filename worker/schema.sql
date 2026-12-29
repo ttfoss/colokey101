@@ -20,3 +20,4 @@ CREATE TABLE IF NOT EXISTS matches (
 );
 
 CREATE INDEX IF NOT EXISTS idx_matches_played_at ON matches (played_at DESC);
+CREATE INDEX IF NOT EXISTS idx_matches_created_at ON matches (created_at);

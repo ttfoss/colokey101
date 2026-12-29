@@ -17,8 +17,19 @@ fi
 USERNAME="$1"
 NEW_PASSWORD="$2"
 
+if command -v jq >/dev/null 2>&1; then
+  PAYLOAD="$(jq -nc --arg u "$USERNAME" --arg p "$NEW_PASSWORD" '{username: $u, newPassword: $p}')"
+elif command -v node >/dev/null 2>&1; then
+  PAYLOAD="$(node -e 'console.log(JSON.stringify({username: process.argv[1], newPassword: process.argv[2]}))' "$USERNAME" "$NEW_PASSWORD")"
+elif command -v python3 >/dev/null 2>&1; then
+  PAYLOAD="$(python3 -c 'import json, sys; print(json.dumps({"username": sys.argv[1], "newPassword": sys.argv[2]}))' "$USERNAME" "$NEW_PASSWORD")"
+else
+  echo "JSON kodlaması için jq, node veya python3 gereklidir." >&2
+  exit 1
+fi
+
 curl -sS -X POST "${CLOUD_API_URL%/}/api/admin/reset-password" \
   -H "Content-Type: application/json" \
   -H "X-Admin-Secret: ${ADMIN_SECRET}" \
-  -d "{\"username\":\"${USERNAME}\",\"newPassword\":\"${NEW_PASSWORD}\"}"
+  -d "${PAYLOAD}"
 echo

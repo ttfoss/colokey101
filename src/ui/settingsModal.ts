@@ -14,6 +14,7 @@ import {
   loadSavedPresets,
   saveRulePreset,
 } from './settingsStore';
+import { escapeHtml } from './html';
 
 export interface RenderSettingsModalParams {
   readonly config: RuleConfig;
@@ -476,6 +477,7 @@ export function renderSettingsModal(
   importFileInput.disabled = locked;
   importFileInput.addEventListener('change', () => {
     const file = importFileInput.files?.[0];
+    importFileInput.value = '';
     if (!file) return;
     file
       .text()
@@ -527,7 +529,7 @@ export function renderSettingsModal(
       row.className = 'preset-row';
       row.innerHTML = `
         <span class="preset-row__name">
-          <strong>${preset.name}</strong>
+          <strong>${escapeHtml(preset.name)}</strong>
           <small>colokey101</small>
         </span>
       `;

@@ -100,8 +100,14 @@ function generateCandidateMelds(
   hand: readonly Tile[],
   okeySpec: OkeySpec,
   allowWrap12131: boolean,
+  requiredTileId: number | null = null,
 ): CandidateMeld[] {
   const okeys = hand.filter((t) => isRealOkey(t, okeySpec));
+  if (requiredTileId !== null) {
+    okeys.sort((a, b) =>
+      a.id === requiredTileId ? -1 : b.id === requiredTileId ? 1 : 0,
+    );
+  }
   const normals = hand.filter((t) => !isRealOkey(t, okeySpec));
   const seenKey = new Set<string>();
   const result: CandidateMeld[] = [];
@@ -123,90 +129,119 @@ function generateCandidateMelds(
     }
   };
 
-  // 1) Aynı renk seriler (3..7 uzunluk — 8+ zaten 3+5 şeklinde parçalanabilir veya 8'e kadar)
+  // 1) Aynı renk seriler (çift kopya taşlar ve requiredTileId dahil)
   for (const color of TILE_COLORS) {
     const byNum = new Map<number, Tile[]>();
     for (const t of normals) {
       const r = resolveTile(t, okeySpec);
       if (!r.isOkey && r.color === color) {
         const list = byNum.get(r.number);
-        if (list) list.push(t);
-        else byNum.set(r.number, [t]);
+        if (list) {
+          if (t.id === requiredTileId) list.unshift(t);
+          else list.push(t);
+        } else {
+          byNum.set(r.number, [t]);
+        }
       }
     }
 
-    for (let start = 1; start <= 13; start++) {
-      // Başlangıçta hiç taş yoksa ve okey de yoksa bu start noktasını atla
-      if (!byNum.has(start) && okeys.length === 0) continue;
-      if (
-        !byNum.has(start) &&
-        !byNum.has(start + 1) &&
-        !(okeys.length >= 2 && byNum.has(start + 2))
-      ) {
-        continue;
-      }
+    const hasDupInColor = [...byNum.values()].some((l) => l.length > 1);
+    const passes: readonly (0 | 1)[] = hasDupInColor ? [0, 1] : [0];
 
-      const chosen: Tile[] = [];
-      let okeyUsed = 0;
-
-      for (let len = 1; len <= 13; len++) {
-        const rawNum = start + len - 1;
-        let num: number;
-        if (rawNum <= 13) {
-          num = rawNum;
-        } else if (allowWrap12131 && rawNum === 14 && len >= 3) {
-          num = 1;
-        } else {
-          break;
+    for (const copyPass of passes) {
+      for (let start = 1; start <= 13; start++) {
+        // Başlangıçta hiç taş yoksa ve okey de yoksa bu start noktasını atla
+        if (!byNum.has(start) && okeys.length === 0) continue;
+        if (
+          !byNum.has(start) &&
+          !byNum.has(start + 1) &&
+          !(okeys.length >= 2 && byNum.has(start + 2))
+        ) {
+          continue;
         }
 
-        const match = byNum.get(num)?.[0];
-        if (match) {
-          chosen.push(match);
-        } else if (okeyUsed < okeys.length) {
-          chosen.push(okeys[okeyUsed++]!);
-        } else {
-          break;
-        }
+        const chosen: Tile[] = [];
+        let okeyUsed = 0;
 
-        if (len >= 3 && okeyUsed < chosen.length) {
-          pushIfValid([...chosen], okeyUsed);
+        for (let len = 1; len <= 13; len++) {
+          const rawNum = start + len - 1;
+          let num: number;
+          if (rawNum <= 13) {
+            num = rawNum;
+          } else if (allowWrap12131 && rawNum === 14 && len >= 3) {
+            num = 1;
+          } else {
+            break;
+          }
+
+          const bucket = byNum.get(num);
+          const match = bucket ? (bucket[copyPass] ?? bucket[0]) : undefined;
+          if (match) {
+            chosen.push(match);
+          } else if (okeyUsed < okeys.length) {
+            chosen.push(okeys[okeyUsed++]!);
+          } else {
+            break;
+          }
+
+          if (len >= 3 && okeyUsed < chosen.length) {
+            pushIfValid([...chosen], okeyUsed);
+          }
+          if (num === 1 && rawNum === 14) break;
         }
-        if (num === 1 && rawNum === 14) break;
       }
     }
   }
 
-  // 2) Aynı sayı gruplar (3 veya 4 taş)
+  // 2) Aynı sayı gruplar (3 veya 4 taş, çift kopya taşlar ve requiredTileId dahil)
   for (let num = 1; num <= 13; num++) {
-    const byColor = new Map<TileColor, Tile>();
+    const byColor = new Map<TileColor, Tile[]>();
     for (const t of normals) {
       const r = resolveTile(t, okeySpec);
-      if (!r.isOkey && r.number === num && !byColor.has(r.color)) {
-        byColor.set(r.color, t);
+      if (!r.isOkey && r.number === num) {
+        const list = byColor.get(r.color);
+        if (list) {
+          if (t.id === requiredTileId) list.unshift(t);
+          else list.push(t);
+        } else {
+          byColor.set(r.color, [t]);
+        }
       }
     }
-    const list = Array.from(byColor.values());
-    if (list.length === 4) {
-      pushIfValid(list, 0);
-      for (let skip = 0; skip < 4; skip++) {
-        pushIfValid(
-          list.filter((_, idx) => idx !== skip),
-          0,
+    const colors = Array.from(byColor.keys());
+    const emitSets = (list: Tile[]) => {
+      if (list.length === 4) {
+        pushIfValid(list, 0);
+        for (let skip = 0; skip < 4; skip++) {
+          pushIfValid(
+            list.filter((_, idx) => idx !== skip),
+            0,
+          );
+        }
+      } else if (list.length === 3) {
+        pushIfValid(list, 0);
+        if (okeys.length >= 1) {
+          pushIfValid([...list, okeys[0]!], 1);
+        }
+      } else if (list.length === 2 && okeys.length >= 1) {
+        pushIfValid([...list, okeys[0]!], 1);
+        if (okeys.length >= 2) {
+          pushIfValid([...list, okeys[0]!, okeys[1]!], 2);
+        }
+      } else if (list.length === 1 && okeys.length >= 2) {
+        pushIfValid([list[0]!, okeys[0]!, okeys[1]!], 2);
+      }
+    };
+
+    emitSets(colors.map((c) => byColor.get(c)![0]!));
+    for (const altColor of colors) {
+      if (byColor.get(altColor)!.length > 1) {
+        emitSets(
+          colors.map((c) =>
+            c === altColor ? byColor.get(c)![1]! : byColor.get(c)![0]!,
+          ),
         );
       }
-    } else if (list.length === 3) {
-      pushIfValid(list, 0);
-      if (okeys.length >= 1) {
-        pushIfValid([...list, okeys[0]!], 1);
-      }
-    } else if (list.length === 2 && okeys.length >= 1) {
-      pushIfValid([...list, okeys[0]!], 1);
-      if (okeys.length >= 2) {
-        pushIfValid([...list, okeys[0]!, okeys[1]!], 2);
-      }
-    } else if (list.length === 1 && okeys.length >= 2) {
-      pushIfValid([list[0]!, okeys[0]!, okeys[1]!], 2);
     }
   }
 
@@ -214,32 +249,55 @@ function generateCandidateMelds(
 }
 
 /**
- * Eldeki taşlardan çakışmasız en yüksek puanlı per kombinasyonunu bulur.
- * En az 1 taş elde kalmasını garanti eder (Karar #16b).
+ * Eldeki taşlardan çakışmasız en yüksek puanlı per kombinasyonunu (ve varsa
+ * doğrudan elden bitiren kombinasyonu) bulur. En az 1 taş elde kalmasını garanti eder (Karar #16b).
  */
 function findBestMeldCombination(
   hand: readonly Tile[],
   okeySpec: OkeySpec,
   allowWrap12131: boolean,
   requiredTileId: number | null,
-): { melds: readonly (readonly number[])[]; totalPoints: number } | null {
+): {
+  melds: readonly (readonly number[])[];
+  totalPoints: number;
+  eldenMelds: readonly (readonly number[])[] | null;
+} | null {
   if (hand.length < 4) return null;
 
-  const candidates = generateCandidateMelds(hand, okeySpec, allowWrap12131);
+  const candidates = generateCandidateMelds(
+    hand,
+    okeySpec,
+    allowWrap12131,
+    requiredTileId,
+  );
   if (candidates.length === 0) return null;
 
-  // En yüksek puan / taş oranına göre sırala ve en fazla 45 güçlü adayla hızlı arama yap
   candidates.sort((a, b) => {
     if (b.points !== a.points) return b.points - a.points;
     return b.tileIds.length - a.tileIds.length;
   });
-  const pool = candidates.slice(0, 28);
+
+  // requiredTileId varsa onu içeren adayların kesilmesini önle
+  let pool: CandidateMeld[];
+  if (requiredTileId !== null) {
+    const withReq: CandidateMeld[] = [];
+    const withoutReq: CandidateMeld[] = [];
+    for (const c of candidates) {
+      if (c.tileIds.includes(requiredTileId)) withReq.push(c);
+      else withoutReq.push(c);
+    }
+    pool = [...withReq.slice(0, 16), ...withoutReq.slice(0, 24)];
+  } else {
+    pool = candidates.slice(0, 32);
+  }
 
   const maxTilesToUse = hand.length - 1;
   let bestPoints = 0;
   let bestMelds: (readonly number[])[] = [];
+  let bestEldenPoints = -1;
+  let bestEldenMelds: (readonly number[])[] | null = null;
   let visited = 0;
-  const MAX_NODES = 140;
+  const MAX_NODES = 260;
 
   const used = new Set<number>();
   const current: (readonly number[])[] = [];
@@ -252,13 +310,15 @@ function findBestMeldCombination(
   ): void => {
     if (visited++ > MAX_NODES) return;
 
-    if (
-      current.length > 0 &&
-      (requiredTileId === null || hasRequired) &&
-      points > bestPoints
-    ) {
-      bestPoints = points;
-      bestMelds = [...current];
+    if (current.length > 0 && (requiredTileId === null || hasRequired)) {
+      if (points > bestPoints) {
+        bestPoints = points;
+        bestMelds = [...current];
+      }
+      if (usedCount === maxTilesToUse && points > bestEldenPoints) {
+        bestEldenPoints = points;
+        bestEldenMelds = [...current];
+      }
     }
 
     for (let i = startIdx; i < pool.length; i++) {
@@ -291,7 +351,11 @@ function findBestMeldCombination(
   dfs(0, 0, 0, requiredTileId === null);
 
   if (bestMelds.length === 0) return null;
-  return { melds: bestMelds, totalPoints: bestPoints };
+  return {
+    melds: bestMelds,
+    totalPoints: bestPoints,
+    eldenMelds: bestEldenMelds,
+  };
 }
 
 /**
@@ -403,6 +467,7 @@ function tileHandKeepScore(
   hand: readonly Tile[],
   okeySpec: OkeySpec,
   isAlreadyOpen: boolean,
+  allowWrap12131: boolean,
 ): number {
   const r = resolveTile(tile, okeySpec);
   if (r.isOkey) return 10_000;
@@ -419,7 +484,15 @@ function tileHandKeepScore(
 
     if (ro.color === r.color && ro.number === r.number) exactDupes++;
     else if (ro.number === r.number && ro.color !== r.color) sameNumberDiffColor++;
-    else if (ro.color === r.color && Math.abs(ro.number - r.number) === 1) sameColorAdj++;
+    else if (
+      ro.color === r.color &&
+      (Math.abs(ro.number - r.number) === 1 ||
+        (allowWrap12131 &&
+          ((r.number === 13 && ro.number === 1) ||
+            (r.number === 1 && ro.number === 13))))
+    ) {
+      sameColorAdj++;
+    }
   }
 
   score += sameColorAdj * 14 + sameNumberDiffColor * 12 + exactDupes * 8;
@@ -487,37 +560,58 @@ function estimateDiscardPenaltyRisk(
   }
   for (const t of hand) addVis(t);
 
-  // Eğer taş zaten masada işlekse: alınıp işlenirse num*10, alınmazsa discardIslekPenalty
+  // Eğer taş zaten masada işlekse: alınıp işlenirse num*meldMult, alınmazsa discardIslekPenalty
   if (isIslek) {
-    const layoffPenalty = num * 10;
+    const layoffPenalty = num * meldMult;
     const islekPenalty = cfg.discardIslekPenalty;
     return Math.max(layoffPenalty, islekPenalty) + num * 4;
   }
 
-  // Sıradaki oyuncu henüz açmadıysa, attığımız taşla ilk kez açarsa (10x) veya çift açarsa (20x) ceza yeriz!
+  // Sıradaki oyuncunun attığımız taşı alıp açma / yeni per / yeni çift yapma (meldMult / pairMult) riski
   const nextPlayerSeat = ((seat + 1) % 4) as SeatIndex;
-  if (openStatus[nextPlayerSeat] === 'none') {
-    const exactSeen = visibleCounts.get(`${r.color}:${num}`) ?? 1;
-    // Diğer kopyası görülmediyse sıradaki oyuncunun çift açma (20x) riski vardır
-    const unseenTwin = Math.max(0, 2 - exactSeen);
+  const nextStatus = openStatus[nextPlayerSeat];
+  const exactSeen = visibleCounts.get(`${r.color}:${num}`) ?? 1;
+  const unseenTwin = Math.max(0, 2 - exactSeen);
 
-    // Komşu (seri) ve aynı sayı farklı renk (grup) canlı taş sayısı
-    let liveNeighbors = 0;
-    const adjNums = [num - 1, num + 1].filter((n) => n >= 1 && n <= 13);
-    if (cfg.allowWrap12131 && num === 13) adjNums.push(1);
-    if (cfg.allowWrap12131 && num === 1) adjNums.push(13);
-    for (const an of adjNums) {
-      const seen = visibleCounts.get(`${r.color}:${an}`) ?? 0;
-      if (seen < 2) liveNeighbors += 2 - seen;
-    }
-    for (const c of TILE_COLORS) {
-      if (c === r.color) continue;
-      const seen = visibleCounts.get(`${c}:${num}`) ?? 0;
-      if (seen < 2) liveNeighbors += (2 - seen) * 0.7;
-    }
+  let liveNeighbors = 0;
+  const adjNums = [num - 1, num + 1].filter((n) => n >= 1 && n <= 13);
+  if (cfg.allowWrap12131 && num === 13) adjNums.push(1);
+  if (cfg.allowWrap12131 && num === 1) adjNums.push(13);
+  for (const an of adjNums) {
+    const seen = visibleCounts.get(`${r.color}:${an}`) ?? 0;
+    if (seen < 2) liveNeighbors += 2 - seen;
+  }
+  for (const c of TILE_COLORS) {
+    if (c === r.color) continue;
+    const seen = visibleCounts.get(`${c}:${num}`) ?? 0;
+    if (seen < 2) liveNeighbors += (2 - seen) * 0.7;
+  }
 
+  const meldScale = meldMult / 10;
+  const pairScale = pairMult / 20;
+
+  if (nextStatus === 'none') {
     // Yüksek sayılı ve canlı (diğer kopyası/komşusu çıkmamış) taşları açmamış oyuncuya atmak çok risklidir
-    return num * (2.6 + unseenTwin * 1.8 + liveNeighbors * 0.35);
+    return (
+      num *
+      (2.6 * meldScale +
+        unseenTwin * 1.8 * pairScale +
+        liveNeighbors * 0.35 * meldScale)
+    );
+  }
+
+  if (nextStatus === 'pairs' && pairMult > 0) {
+    // Çift açmış oyuncu yandan alıp yeni çift (add_pairs) ekleyebilir -> num * pairMult cezası
+    return num * unseenTwin * 2.2 * pairScale;
+  }
+
+  if (nextStatus === 'melds' && meldMult > 0) {
+    // Seri/grup açmış oyuncu yandan alıp yeni per (add_meld) ekleyebilir -> num * meldMult cezası
+    const pairLayoffRisk =
+      cfg.pairLayoffEnabled && openStatus.some((s) => s === 'pairs')
+        ? unseenTwin * 0.9 * meldScale
+        : 0;
+    return num * (1.8 * meldScale + liveNeighbors * 0.4 * meldScale + pairLayoffRisk);
   }
 
   return 0;
@@ -557,7 +651,7 @@ function chooseSafeDiscardTile(view: Okey101BotView): Tile {
   let lowestCost = Number.POSITIVE_INFINITY;
 
   for (const t of pool) {
-    const keep = tileHandKeepScore(t, hand, okeySpec, isAlreadyOpen);
+    const keep = tileHandKeepScore(t, hand, okeySpec, isAlreadyOpen, allowWrap);
     const risk = estimateDiscardPenaltyRisk(t, view, isIslekPool);
     const totalDiscardCost = keep + risk;
     if (totalDiscardCost < lowestCost) {
@@ -609,15 +703,33 @@ export function chooseOkey101BotAction(view: Okey101BotView): Okey101Action {
           allowWrap,
           leftDiscardTop.id,
         );
-        if (meldOpen && meldOpen.totalPoints >= reqPts) {
+        if (
+          meldOpen &&
+          (meldOpen.totalPoints >= reqPts || meldOpen.eldenMelds !== null)
+        ) {
           return { type: 'draw_from_discard', seat };
         }
         const reqPairs = getRequiredPairsFromView(view);
         const pairOpen = findBestPairs(combined, okeySpec, leftDiscardTop.id);
-        if (pairOpen.length >= reqPairs) {
+        if (
+          pairOpen.length >= reqPairs ||
+          (pairOpen.length > 0 && pairOpen.length * 2 === combined.length - 1)
+        ) {
           return { type: 'draw_from_discard', seat };
         }
       } else {
+        // Açmış oyuncu: gerçek okeyle son taşı işleyip hemen bitebiliyorsa al
+        if (
+          isRealOkey(leftDiscardTop, okeySpec) &&
+          combined.length === 2 &&
+          tableMelds.some(
+            (m) =>
+              tryLayoffTilesToMeld(m, [leftDiscardTop], okeySpec, allowWrap)
+                .valid,
+          )
+        ) {
+          return { type: 'draw_from_discard', seat };
+        }
         // Açmış oyuncu: yandan alınan taşı hemen işleyebiliyor / okey alabiliyor / yeni per-çift yapabiliyorsa al
         if (
           canUseTileImmediatelyOnTable(
@@ -680,11 +792,18 @@ export function chooseOkey101BotAction(view: Okey101BotView): Okey101Action {
     }
   }
 
-  // A) Henüz açmadıysa açmayı dene
+  // A) Henüz açmadıysa açmayı (veya doğrudan elden bitişi) dene
   if (myOpenStatus === 'none') {
     const reqId = mustUseTileId !== null && !usedDiscardTile ? mustUseTileId : null;
     const reqPts = getRequiredPointsFromView(view);
     const meldCombo = findBestMeldCombination(hand, okeySpec, allowWrap, reqId);
+    if (meldCombo && meldCombo.eldenMelds !== null) {
+      return {
+        type: 'open_melds',
+        seat,
+        melds: meldCombo.eldenMelds,
+      };
+    }
     if (meldCombo && meldCombo.totalPoints >= reqPts) {
       return {
         type: 'open_melds',
@@ -695,7 +814,10 @@ export function chooseOkey101BotAction(view: Okey101BotView): Okey101Action {
 
     const reqPairs = getRequiredPairsFromView(view);
     const pairCombo = findBestPairs(hand, okeySpec, reqId);
-    if (pairCombo.length >= reqPairs) {
+    if (
+      pairCombo.length >= reqPairs ||
+      (pairCombo.length > 0 && pairCombo.length * 2 === hand.length - 1)
+    ) {
       return {
         type: 'open_pairs',
         seat,

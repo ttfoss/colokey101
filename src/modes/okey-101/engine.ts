@@ -6,7 +6,13 @@ import {
   validateMeld,
   validatePair,
 } from '../../core';
-import { Rng, Tile } from '../../core/types';
+import {
+  OkeySpec,
+  Rng,
+  TILE_COLORS,
+  Tile,
+  TileColor,
+} from '../../core/types';
 import {
   FinishKind,
   HandPenaltyRecord,
@@ -1758,46 +1764,247 @@ export function applyOkey101Action(
   return { ok: false, error: 'Bilinmeyen hamle.', state };
 }
 
+function generateEldenCandidateMelds(
+  hand: readonly Tile[],
+  okeySpec: OkeySpec,
+  allowWrap12131: boolean,
+  mustUseTileId: number | null,
+): number[][] {
+  const maxLen = hand.length - 1;
+  if (maxLen < 3) return [];
+
+  const okeys = hand.filter((t) => isRealOkey(t, okeySpec));
+  const normals = hand.filter((t) => !isRealOkey(t, okeySpec));
+  const seen = new Set<string>();
+  const out: number[][] = [];
+
+  const pushIfValid = (tiles: readonly Tile[]) => {
+    if (tiles.length < 3 || tiles.length > maxLen) return;
+    const ids = tiles.map((t) => t.id);
+    const key = [...ids].sort((a, b) => a - b).join(',');
+    if (seen.has(key)) return;
+    const val = validateMeld(tiles, okeySpec, { allowWrap12131 });
+    if (val.valid) {
+      seen.add(key);
+      out.push(val.slots.map((s) => s.tile.id));
+    }
+  };
+
+  // 1) Aynı renk seriler (çift kopya desteğiyle)
+  for (const color of TILE_COLORS) {
+    const byNum = new Map<number, Tile[]>();
+    for (const t of normals) {
+      const r = resolveTile(t, okeySpec);
+      if (!r.isOkey && r.color === color) {
+        const list = byNum.get(r.number);
+        if (list) {
+          if (t.id === mustUseTileId) list.unshift(t);
+          else list.push(t);
+        } else {
+          byNum.set(r.number, [t]);
+        }
+      }
+    }
+
+    for (const copyPass of [0, 1] as const) {
+      if (copyPass === 1 && ![...byNum.values()].some((l) => l.length > 1)) {
+        continue;
+      }
+      for (let start = 1; start <= 13; start++) {
+        if (!byNum.has(start) && okeys.length === 0) continue;
+        if (
+          !byNum.has(start) &&
+          !byNum.has(start + 1) &&
+          !(okeys.length >= 2 && byNum.has(start + 2))
+        ) {
+          continue;
+        }
+        const chosen: Tile[] = [];
+        let okeyUsed = 0;
+        for (let len = 1; len <= Math.min(13, maxLen); len++) {
+          const rawNum = start + len - 1;
+          let num: number;
+          if (rawNum <= 13) {
+            num = rawNum;
+          } else if (allowWrap12131 && rawNum === 14 && len >= 3) {
+            num = 1;
+          } else {
+            break;
+          }
+          const bucket = byNum.get(num);
+          const match = bucket ? (bucket[copyPass] ?? bucket[0]) : undefined;
+          if (match) {
+            chosen.push(match);
+          } else if (okeyUsed < okeys.length) {
+            chosen.push(okeys[okeyUsed++]!);
+          } else {
+            break;
+          }
+          if (len >= 3 && okeyUsed < chosen.length) {
+            pushIfValid(chosen);
+          }
+          if (num === 1 && rawNum === 14) break;
+        }
+      }
+    }
+  }
+
+  // 2) Aynı sayı gruplar (3 veya 4 taş, çift kopya desteğiyle)
+  for (let num = 1; num <= 13; num++) {
+    const byColor = new Map<TileColor, Tile[]>();
+    for (const t of normals) {
+      const r = resolveTile(t, okeySpec);
+      if (!r.isOkey && r.number === num) {
+        const list = byColor.get(r.color);
+        if (list) {
+          if (t.id === mustUseTileId) list.unshift(t);
+          else list.push(t);
+        } else {
+          byColor.set(r.color, [t]);
+        }
+      }
+    }
+    const colors = Array.from(byColor.keys());
+    const emitForList = (list: Tile[]) => {
+      if (list.length === 4) {
+        pushIfValid(list);
+        for (let skip = 0; skip < 4; skip++) {
+          pushIfValid(list.filter((_, idx) => idx !== skip));
+        }
+      } else if (list.length === 3) {
+        pushIfValid(list);
+        if (okeys.length >= 1) pushIfValid([...list, okeys[0]!]);
+      } else if (list.length === 2 && okeys.length >= 1) {
+        pushIfValid([...list, okeys[0]!]);
+        if (okeys.length >= 2) pushIfValid([...list, okeys[0]!, okeys[1]!]);
+      } else if (list.length === 1 && okeys.length >= 2) {
+        pushIfValid([list[0]!, okeys[0]!, okeys[1]!]);
+      }
+    };
+    emitForList(colors.map((c) => byColor.get(c)![0]!));
+    if (colors.some((c) => byColor.get(c)!.length > 1)) {
+      for (const altColor of colors) {
+        if (byColor.get(altColor)!.length > 1) {
+          emitForList(
+            colors.map((c) =>
+              c === altColor ? byColor.get(c)![1]! : byColor.get(c)![0]!,
+            ),
+          );
+        }
+      }
+    }
+  }
+
+  // Önce daha çok taş kullanan ve mustUseTileId içeren perleri dene
+  out.sort((a, b) => {
+    const aReq = mustUseTileId !== null && a.includes(mustUseTileId) ? 1 : 0;
+    const bReq = mustUseTileId !== null && b.includes(mustUseTileId) ? 1 : 0;
+    if (bReq !== aReq) return bReq - aReq;
+    return b.length - a.length;
+  });
+
+  return out;
+}
+
 /**
  * Baraj altı bir ilk açış sonrasında, oyuncunun elindeki kalan taşları masadaki
- * per/çiftlere işleyerek (veya okey alıp işleyerek) elde en fazla 1 taş bırakıp
- * elden bitirme ihtimalinin olup olmadığını kontrol eder.
+ * per/çiftlere işleyerek, masadan okey alıp kullanarak veya yeni per/çift açarak
+ * (yandan alınan taş şartı dahil) elde 1 taş bırakıp elden bitirme ihtimalinin
+ * olup olmadığını sınırlı geri izleme (backtracking) ile kontrol eder.
  */
 export function canFinishEldenAfterOpening(
   state: Okey101MatchState,
   seat: SeatIndex,
 ): boolean {
-  let cur = state;
-  if (cur.hand.hands[seat].length <= 1) return true;
+  const isWinnableNow = (s: Okey101MatchState): boolean =>
+    s.hand.hands[seat].length <= 1 &&
+    (s.hand.mustUseTileId === null || s.hand.usedDiscardTile);
 
-  const allowWrap = cur.config.okey101.allowWrap12131;
-  const maxSteps = cur.hand.hands[seat].length * 2 + 4;
+  if (isWinnableNow(state)) return true;
 
-  for (let step = 0; step < maxSteps; step++) {
-    const hand = cur.hand.hands[seat];
-    if (hand.length <= 1) return true;
+  const allowWrap = state.config.okey101.allowWrap12131;
+  const visited = new Set<string>();
+  const MAX_NODES = 350;
 
-    let progressed = false;
+  const makeStateKey = (s: Okey101MatchState): string => {
+    const h = s.hand;
+    const handKey = h.hands[seat]
+      .map((t) => t.id)
+      .sort((a, b) => a - b)
+      .join(',');
+    const meldsKey = h.tableMelds
+      .map(
+        (m) =>
+          `${m.id}:${m.slots.map((sl) => `${sl.tile.id}@${sl.effectiveNumber}`).join('.')}`,
+      )
+      .join(';');
+    const pairsKey = h.tablePairs
+      .map((p) => `${p.id}:${p.tiles[0].id}.${p.tiles[1].id}`)
+      .join(';');
+    return `${handKey}|${meldsKey}|${pairsKey}|${h.usedDiscardTile ? 1 : 0}`;
+  };
 
-    // 1) Normal taşları önce, gerçek okeyleri en sona bırakarak tek taş işleme dene
-    const orderedHand = [...hand].sort((a, b) => {
-      const aOkey = isRealOkey(a, cur.hand.okeySpec) ? 1 : 0;
-      const bOkey = isRealOkey(b, cur.hand.okeySpec) ? 1 : 0;
-      return aOkey - bOkey;
-    });
+  const dfs = (cur: Okey101MatchState): boolean => {
+    if (isWinnableNow(cur)) return true;
+    if (visited.size >= MAX_NODES) return false;
 
-    for (const tile of orderedHand) {
-      for (const meld of cur.hand.tableMelds) {
+    const key = makeStateKey(cur);
+    if (visited.has(key)) return false;
+    visited.add(key);
+
+    const h = cur.hand;
+    const hand = h.hands[seat];
+    const reqTileId =
+      h.mustUseTileId !== null && !h.usedDiscardTile ? h.mustUseTileId : null;
+
+    const normals: Tile[] = [];
+    const okeys: Tile[] = [];
+    for (const tile of hand) {
+      if (isRealOkey(tile, h.okeySpec)) okeys.push(tile);
+      else normals.push(tile);
+    }
+    if (reqTileId !== null) {
+      normals.sort((a, b) =>
+        a.id === reqTileId ? -1 : b.id === reqTileId ? 1 : 0,
+      );
+    }
+
+    // 1) Perden veya çiftten okey alma (her zaman esnekliği artırır; 1 taş + mustUseTileId iken de geçerlidir)
+    for (const tile of normals) {
+      for (const meld of h.tableMelds) {
+        if (tryTakeOkeyFromMeld(meld, tile, h.okeySpec).valid) {
+          const res = applyOkey101Action(cur, {
+            type: 'take_okey_from_meld',
+            seat,
+            meldId: meld.id,
+            tileId: tile.id,
+          });
+          if (res.ok && dfs(res.state)) return true;
+        }
+      }
+      for (const pair of h.tablePairs) {
+        if (tryTakeOkeyFromPair(pair, tile, h.okeySpec).valid) {
+          const res = applyOkey101Action(cur, {
+            type: 'take_okey_from_pair',
+            seat,
+            pairId: pair.id,
+            tileId: tile.id,
+          });
+          if (res.ok && dfs(res.state)) return true;
+        }
+      }
+    }
+
+    if (hand.length <= 1) return false;
+
+    // 2) Normal taşları masadaki perlere işleme (seri için her iki ucu da dene)
+    for (const tile of normals) {
+      for (const meld of h.tableMelds) {
         if (meld.type === 'run') {
-          for (const pos of ['start', 'end'] as const) {
+          for (const pos of ['end', 'start'] as const) {
             if (
-              tryLayoffTilesToMeld(
-                meld,
-                [tile],
-                cur.hand.okeySpec,
-                allowWrap,
-                pos,
-              ).valid
+              tryLayoffTilesToMeld(meld, [tile], h.okeySpec, allowWrap, pos)
+                .valid
             ) {
               const res = applyOkey101Action(cur, {
                 type: 'layoff_to_meld',
@@ -1806,15 +2013,11 @@ export function canFinishEldenAfterOpening(
                 tileIds: [tile.id],
                 position: pos,
               });
-              if (res.ok) {
-                cur = res.state;
-                progressed = true;
-                break;
-              }
+              if (res.ok && dfs(res.state)) return true;
             }
           }
         } else if (
-          tryLayoffTilesToMeld(meld, [tile], cur.hand.okeySpec, allowWrap).valid
+          tryLayoffTilesToMeld(meld, [tile], h.okeySpec, allowWrap).valid
         ) {
           const res = applyOkey101Action(cur, {
             type: 'layoff_to_meld',
@@ -1822,82 +2025,134 @@ export function canFinishEldenAfterOpening(
             meldId: meld.id,
             tileIds: [tile.id],
           });
-          if (res.ok) {
-            cur = res.state;
-            progressed = true;
-          }
+          if (res.ok && dfs(res.state)) return true;
         }
-        if (progressed) break;
       }
-      if (progressed) break;
     }
-    if (progressed) continue;
 
-    // 2) Çift işleme açıksa ve seri açan oyuncuysa, çift açana eldeki geçerli çifti işle
+    // 3) Kalan taşlarla yeni kendi peri (`add_meld`) veya yeni çift (`add_pairs`) ekleme
+    if (h.openStatus[seat] === 'melds' && hand.length >= 4) {
+      const candidateMelds = generateEldenCandidateMelds(
+        hand,
+        h.okeySpec,
+        allowWrap,
+        reqTileId,
+      );
+      for (const tileIds of candidateMelds) {
+        const res = applyOkey101Action(cur, {
+          type: 'add_meld',
+          seat,
+          tileIds,
+        });
+        if (res.ok && dfs(res.state)) return true;
+      }
+    } else if (h.openStatus[seat] === 'pairs' && hand.length >= 3) {
+      const triedPairKeys = new Set<string>();
+      for (let i = 0; i < hand.length; i++) {
+        for (let j = i + 1; j < hand.length; j++) {
+          const tA = hand[i]!;
+          const tB = hand[j]!;
+          if (!validatePair(tA, tB, h.okeySpec)) continue;
+          const rA = resolveTile(tA, h.okeySpec);
+          const rB = resolveTile(tB, h.okeySpec);
+          const kA = rA.isOkey
+            ? `O:${tA.id === reqTileId ? 1 : 0}`
+            : `${rA.color}${rA.number}:${tA.id === reqTileId ? 1 : 0}`;
+          const kB = rB.isOkey
+            ? `O:${tB.id === reqTileId ? 1 : 0}`
+            : `${rB.color}${rB.number}:${tB.id === reqTileId ? 1 : 0}`;
+          const pKey = kA <= kB ? `${kA}|${kB}` : `${kB}|${kA}`;
+          if (triedPairKeys.has(pKey)) continue;
+          triedPairKeys.add(pKey);
+
+          const res = applyOkey101Action(cur, {
+            type: 'add_pairs',
+            seat,
+            pairs: [[tA.id, tB.id]],
+          });
+          if (res.ok && dfs(res.state)) return true;
+        }
+      }
+    }
+
+    // 4) Çift işleme açıksa ve seri açan oyuncuysa, çift açanın alanına çift işleme
     if (
       cur.config.okey101.pairLayoffEnabled &&
-      cur.hand.openStatus[seat] === 'melds' &&
+      h.openStatus[seat] === 'melds' &&
       hand.length >= 3
     ) {
       const pairsTarget = SEATS.find(
-        (s) => s !== seat && cur.hand.openStatus[s] === 'pairs',
+        (s) => s !== seat && h.openStatus[s] === 'pairs',
       );
       if (pairsTarget !== undefined) {
-        for (let i = 0; i < hand.length && !progressed; i++) {
-          for (let j = i + 1; j < hand.length && !progressed; j++) {
+        const triedPairKeys = new Set<string>();
+        for (let i = 0; i < hand.length; i++) {
+          for (let j = i + 1; j < hand.length; j++) {
+            const tA = hand[i]!;
+            const tB = hand[j]!;
+            if (!validatePair(tA, tB, h.okeySpec)) continue;
+            const rA = resolveTile(tA, h.okeySpec);
+            const rB = resolveTile(tB, h.okeySpec);
+            const kA = rA.isOkey
+              ? `O:${tA.id === reqTileId ? 1 : 0}`
+              : `${rA.color}${rA.number}:${tA.id === reqTileId ? 1 : 0}`;
+            const kB = rB.isOkey
+              ? `O:${tB.id === reqTileId ? 1 : 0}`
+              : `${rB.color}${rB.number}:${tB.id === reqTileId ? 1 : 0}`;
+            const pKey = kA <= kB ? `${kA}|${kB}` : `${kB}|${kA}`;
+            if (triedPairKeys.has(pKey)) continue;
+            triedPairKeys.add(pKey);
+
             const res = applyOkey101Action(cur, {
               type: 'layoff_pair_to_pairs_player',
               seat,
               targetSeat: pairsTarget,
-              pair: [hand[i]!.id, hand[j]!.id],
+              pair: [tA.id, tB.id],
             });
-            if (res.ok) {
-              cur = res.state;
-              progressed = true;
+            if (res.ok && dfs(res.state)) return true;
+          }
+        }
+      }
+    }
+
+    // 5) Gerçek okeyi masadaki pere işleme (geri izleme ile hem 'end' hem 'start' uçlarını dener)
+    if (okeys.length > 0) {
+      // Eğer eldeki gerçek okeylerden biri reqTileId ise onu tercih et, aksi halde tek okey dalı yeterli
+      const repOkey =
+        okeys.find((t) => t.id === reqTileId) ?? okeys[0]!;
+      for (const meld of h.tableMelds) {
+        if (meld.type === 'run') {
+          for (const pos of ['end', 'start'] as const) {
+            if (
+              tryLayoffTilesToMeld(meld, [repOkey], h.okeySpec, allowWrap, pos)
+                .valid
+            ) {
+              const res = applyOkey101Action(cur, {
+                type: 'layoff_to_meld',
+                seat,
+                meldId: meld.id,
+                tileIds: [repOkey.id],
+                position: pos,
+              });
+              if (res.ok && dfs(res.state)) return true;
             }
           }
-        }
-      }
-    }
-    if (progressed) continue;
-
-    // 3) Perden veya çiftten okey alıp sonraki adımda işleme şansı var mı?
-    for (const tile of orderedHand) {
-      if (isRealOkey(tile, cur.hand.okeySpec)) continue;
-      for (const meld of cur.hand.tableMelds) {
-        if (tryTakeOkeyFromMeld(meld, tile, cur.hand.okeySpec).valid) {
+        } else if (
+          tryLayoffTilesToMeld(meld, [repOkey], h.okeySpec, allowWrap).valid
+        ) {
           const res = applyOkey101Action(cur, {
-            type: 'take_okey_from_meld',
+            type: 'layoff_to_meld',
             seat,
             meldId: meld.id,
-            tileId: tile.id,
+            tileIds: [repOkey.id],
           });
-          if (res.ok) {
-            cur = res.state;
-            progressed = true;
-            break;
-          }
+          if (res.ok && dfs(res.state)) return true;
         }
       }
-      if (progressed) break;
-      for (const pair of cur.hand.tablePairs) {
-        const res = applyOkey101Action(cur, {
-          type: 'take_okey_from_pair',
-          seat,
-          pairId: pair.id,
-          tileId: tile.id,
-        });
-        if (res.ok) {
-          cur = res.state;
-          progressed = true;
-          break;
-        }
-      }
-      if (progressed) break;
     }
 
-    if (!progressed) break;
-  }
+    return false;
+  };
 
-  return cur.hand.hands[seat].length <= 1;
+  return dfs(state);
 }

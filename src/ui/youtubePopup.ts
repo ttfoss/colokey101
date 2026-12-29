@@ -7,6 +7,7 @@ import {
   UI_THEME,
   getTileBadgeGlyph,
 } from './theme';
+import { escapeHtml } from './html';
 
 const LAST_YT_URL_KEY = 'colokey101_last_yt_url_v1';
 const LAST_YT_QUALITY_KEY = 'colokey101_yt_quality_v1';
@@ -835,7 +836,7 @@ export function createYouTubePopupController(opts: {
     if (!followBadgeEl) return;
     if (followingHostId && followingHostName) {
       followBadgeEl.style.display = 'inline-flex';
-      followBadgeEl.innerHTML = `<span>Senkron: <strong>${followingHostName}</strong></span>`;
+      followBadgeEl.innerHTML = `<span>Senkron: <strong>${escapeHtml(followingHostName)}</strong></span>`;
     } else {
       followBadgeEl.style.display = 'none';
       followBadgeEl.innerHTML = '';

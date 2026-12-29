@@ -34,6 +34,7 @@ export interface CloudSyncResult {
   readonly uploaded: number;
   readonly downloaded: number;
   readonly unauthorized?: boolean;
+  readonly refreshedToken?: string;
 }
 
 const SESSION_STORAGE_KEY = 'colokey101_cloud_session_v1';
@@ -538,8 +539,11 @@ export class CloudSyncClient {
         const data = (await res.json()) as {
           ok?: boolean;
           uploaded?: number;
+          rejected?: number;
+          rejectedIds?: string[];
           missingRecords?: MatchRecord[];
           serverNow?: string;
+          refreshedToken?: string;
         };
         if (!data.ok) {
           return { ok: false, uploaded: 0, downloaded: 0 };
@@ -554,7 +558,22 @@ export class CloudSyncClient {
           downloaded = merged.added;
         }
 
-        for (const r of localRecords) syncedIds.add(r.matchId);
+        const rejectedSet = new Set<string>(
+          Array.isArray(data.rejectedIds)
+            ? data.rejectedIds.filter((id): id is string => typeof id === 'string')
+            : [],
+        );
+        const hasUntrackedRejections =
+          typeof data.rejected === 'number' &&
+          data.rejected > 0 &&
+          rejectedSet.size === 0;
+        const unsyncedIdSet = new Set(unsyncedRecords.map((r) => r.matchId));
+
+        for (const r of localRecords) {
+          if (rejectedSet.has(r.matchId)) continue;
+          if (hasUntrackedRejections && unsyncedIdSet.has(r.matchId)) continue;
+          syncedIds.add(r.matchId);
+        }
         for (const r of missing) {
           if (typeof r.matchId === 'string') syncedIds.add(r.matchId);
         }
@@ -567,6 +586,10 @@ export class CloudSyncClient {
           ok: true,
           uploaded: typeof data.uploaded === 'number' ? data.uploaded : 0,
           downloaded,
+          ...(typeof data.refreshedToken === 'string' &&
+          data.refreshedToken.length > 0
+            ? { refreshedToken: data.refreshedToken }
+            : {}),
         };
       } catch {
         return { ok: false, uploaded: 0, downloaded: 0 };

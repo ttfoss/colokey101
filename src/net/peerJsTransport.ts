@@ -570,10 +570,10 @@ export class PeerJsMeshTransport implements MeshTransport {
     this.probeTimer = setInterval(() => {
       if (this.destroyed) return;
       this.fastProbeTickCount++;
-      // Henüz hiç eş bağlı değilse her 3.5 sn'de dene; bağlıyken 3 tikte bir (~10.5 sn) eksik eşleri tara
+      // Henüz hiç eş bağlı değilse her 3.5 sn'de dene; 4 kişilik odada 3 eşe ulaşana kadar ~10.5 sn'de bir eksik eşleri tara
       if (this.openConnections.size === 0) {
         this.probeAllSlots();
-      } else if (this.openConnections.size < 4 && this.fastProbeTickCount % 3 === 0) {
+      } else if (this.openConnections.size < 3 && this.fastProbeTickCount % 3 === 0) {
         this.probeAllSlots();
       }
     }, this.probeIntervalMs);

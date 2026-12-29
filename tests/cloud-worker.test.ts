@@ -661,4 +661,198 @@ describe('Cloudflare Worker + D1 — Hesap, Kayıt Parolası, Şifre Yönetimi v
     );
     expect(servers).toEqual([]);
   });
+
+  it('Worker boş el listeli (hands: []) sahte kayıtları reddeder ve sync imleci sorgu öncesi güvenlik örtüşmesiyle kaçırmaz', async () => {
+    const { db, fetchFn } = createTestHarness();
+    const client = new CloudSyncClient({
+      baseUrl: 'https://api.example.test',
+      fetchFn,
+      storage: makeMemoryKv(),
+    });
+    const reg = await client.register({
+      username: 'SecTester',
+      password: '1234',
+      registerSecret: 'bizim-grup-2026',
+    });
+    expect(reg.ok).toBe(true);
+    if (!reg.ok) return;
+
+    const validMatch = createSampleMatch(
+      'm-real-1',
+      reg.session.playerId,
+      reg.session.displayName,
+      '2026-12-28T10:00:00.000Z',
+    );
+    // Geçerli SHA-256'ya sahip ama hands: [] olan sahte maç kaydı
+    const fakeEmptyHands = buildMatchRecord({
+      matchId: 'm-fake-empty',
+      playedAt: '2026-12-28T10:05:00.000Z',
+      config: validMatch.config,
+      participants: validMatch.players.map((p) => ({
+        seat: p.seat,
+        creditedPlayerId: p.playerId,
+        creditedDisplayName: p.displayName,
+        isBot: p.isBot,
+        startedAsBot: p.startedAsBot,
+        excludeFromStats: p.excludeFromStats,
+      })) as [
+        MatchParticipantInput,
+        MatchParticipantInput,
+        MatchParticipantInput,
+        MatchParticipantInput,
+      ],
+      totalScores: [-9999, 200, 200, 200],
+      hands: [],
+    });
+
+    const singleUpload = await client.uploadMatch(
+      reg.session.token,
+      fakeEmptyHands,
+    );
+    expect(singleUpload.ok).toBe(false);
+    expect(db.matches.size).toBe(0);
+
+    // Sync üzerinden gönderildiğinde de rejectedIds döner ve geçerli kayıt kabul edilir
+    const syncRes = await fetchFn('https://api.example.test/api/matches/sync', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${reg.session.token}`,
+      },
+      body: JSON.stringify({
+        knownIds: [],
+        records: [fakeEmptyHands, validMatch],
+      }),
+    });
+    expect(syncRes.status).toBe(200);
+    const syncJson = (await syncRes.json()) as {
+      ok: boolean;
+      uploaded: number;
+      rejected: number;
+      rejectedIds: string[];
+      serverNow: string;
+    };
+    expect(syncJson.ok).toBe(true);
+    expect(syncJson.uploaded).toBe(1);
+    expect(syncJson.rejected).toBe(1);
+    expect(syncJson.rejectedIds).toEqual(['m-fake-empty']);
+    expect(db.matches.has('m-real-1')).toBe(true);
+    expect(db.matches.has('m-fake-empty')).toBe(false);
+  });
+
+  it('Worker oturum token süre sonu (exp) kontrolü, otomatik yenileme (refreshedToken) ve sync batch sınırını uygular', async () => {
+    const { env, fetchFn } = createTestHarness();
+    const client = new CloudSyncClient({
+      baseUrl: 'https://api.example.test',
+      fetchFn,
+      storage: makeMemoryKv(),
+    });
+    const reg = await client.register({
+      username: 'TokenTester',
+      password: '1234',
+      registerSecret: 'bizim-grup-2026',
+    });
+    expect(reg.ok).toBe(true);
+    if (!reg.ok) return;
+
+    // 1) Yeni token içinde exp (90 gün) bulunur
+    const [payloadB64] = reg.session.token.split('.');
+    const decoded = JSON.parse(
+      atob(payloadB64!.replace(/-/g, '+').replace(/_/g, '/')),
+    ) as { iat: number; exp?: number; sub: string; usr: string; pv: number };
+    expect(typeof decoded.exp).toBe('number');
+    expect(decoded.exp! - decoded.iat).toBe(90 * 24 * 60 * 60);
+
+    // Helper: HMAC-SHA256 ile test token'ı üret
+    const signPayload = async (payload: Record<string, unknown>) => {
+      const enc = new TextEncoder();
+      const b64 = btoa(JSON.stringify(payload))
+        .replace(/\+/g, '-')
+        .replace(/\//g, '_')
+        .replace(/=+$/, '');
+      const key = await crypto.subtle.importKey(
+        'raw',
+        enc.encode(env.AUTH_SECRET!),
+        { name: 'HMAC', hash: 'SHA-256' },
+        false,
+        ['sign'],
+      );
+      const sig = new Uint8Array(
+        await crypto.subtle.sign('HMAC', key, enc.encode(b64)),
+      );
+      let bin = '';
+      for (const byte of sig) bin += String.fromCharCode(byte);
+      const sigB64 = btoa(bin)
+        .replace(/\+/g, '-')
+        .replace(/\//g, '_')
+        .replace(/=+$/, '');
+      return `${b64}.${sigB64}`;
+    };
+
+    const nowSec = Math.floor(Date.now() / 1000);
+
+    // 2) Süresi dolmuş token 401 ile reddedilir
+    const expiredToken = await signPayload({
+      sub: decoded.sub,
+      usr: decoded.usr,
+      pv: decoded.pv,
+      iat: nowSec - 100_000,
+      exp: nowSec - 10,
+    });
+    const expiredRes = await fetchFn('https://api.example.test/api/auth/me', {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${expiredToken}` },
+    });
+    expect(expiredRes.status).toBe(401);
+
+    // 3) Yenileme penceresindeki (<30 gün kalan) token sync yanıtında refreshedToken alır
+    const nearExpiryToken = await signPayload({
+      sub: decoded.sub,
+      usr: decoded.usr,
+      pv: decoded.pv,
+      iat: nowSec - 80 * 86400,
+      exp: nowSec + 5 * 86400,
+    });
+    const syncStore = new MemoryMatchStore();
+    const syncRes = await client.syncMatches(nearExpiryToken, syncStore);
+    expect(syncRes.ok).toBe(true);
+    expect(typeof syncRes.refreshedToken).toBe('string');
+    expect(syncRes.refreshedToken).not.toBe(nearExpiryToken);
+
+    // 4) Eski (exp'siz) token geriye dönük çalışır ve /api/auth/me'de yenilenir
+    const legacyToken = await signPayload({
+      sub: decoded.sub,
+      usr: decoded.usr,
+      pv: decoded.pv,
+      iat: nowSec - 1000,
+    });
+    const legacyRes = await fetchFn('https://api.example.test/api/auth/me', {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${legacyToken}` },
+    });
+    expect(legacyRes.status).toBe(200);
+    const legacyJson = (await legacyRes.json()) as {
+      ok: boolean;
+      refreshedToken?: string;
+    };
+    expect(legacyJson.ok).toBe(true);
+    expect(typeof legacyJson.refreshedToken).toBe('string');
+
+    // 5) 500'den fazla kayıtla sync isteği 400 döner
+    const oversizedRes = await fetchFn(
+      'https://api.example.test/api/matches/sync',
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${reg.session.token}`,
+        },
+        body: JSON.stringify({
+          knownIds: [],
+          records: new Array(501).fill(null),
+        }),
+      },
+    );
+    expect(oversizedRes.status).toBe(400);
+  });
 });

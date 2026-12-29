@@ -270,4 +270,125 @@ describe('Bot Arayüzsüz 200 El Dayanıklılık ve Taş Korunum Testleri', () =
     });
     expect(action2).toEqual({ type: 'discard', seat: 1, tileId: islekLow.id });
   });
+
+  it('101 botu aynı taşın 2. kopyasıyla (requiredTileId) hem seri hem grup kurabilir ve baraj altı doğrudan elden bitişi yakalar', () => {
+    const config = createStandardRuleConfig();
+    const okeySpec = { color: 'black' as const, number: 5 as const };
+    const indicator = {
+      id: 0,
+      kind: 'number' as const,
+      color: 'black' as const,
+      number: 4 as const,
+      copy: 0 as const,
+    };
+
+    // 1) Çift kopya testi: Botun elinde Kırmızı 10 (copy 0) zaten Kırmızı 10-11-12-13 serisinde (46 puan)
+    // ve Mavi 10 + Siyah 10 + Sarı 10 grubu/diğer perler ile birlikte yandan gelen Kırmızı 10 (copy 1) alınınca
+    // 46 + 40 + 30 = 116 (>=101) açabiliyor!
+    const r10Copy0 = { id: 100, kind: 'number' as const, color: 'red' as const, number: 10 as const, copy: 0 as const };
+    const r10Copy1 = { id: 101, kind: 'number' as const, color: 'red' as const, number: 10 as const, copy: 1 as const };
+    const handDup = [
+      r10Copy0,
+      { id: 102, kind: 'number' as const, color: 'red' as const, number: 11 as const, copy: 0 as const },
+      { id: 103, kind: 'number' as const, color: 'red' as const, number: 12 as const, copy: 0 as const },
+      { id: 104, kind: 'number' as const, color: 'red' as const, number: 13 as const, copy: 0 as const },
+      { id: 105, kind: 'number' as const, color: 'blue' as const, number: 10 as const, copy: 0 as const },
+      { id: 106, kind: 'number' as const, color: 'black' as const, number: 10 as const, copy: 0 as const },
+      { id: 107, kind: 'number' as const, color: 'yellow' as const, number: 10 as const, copy: 0 as const },
+      { id: 108, kind: 'number' as const, color: 'blue' as const, number: 7 as const, copy: 0 as const },
+      { id: 109, kind: 'number' as const, color: 'blue' as const, number: 8 as const, copy: 0 as const },
+      { id: 110, kind: 'number' as const, color: 'blue' as const, number: 9 as const, copy: 0 as const },
+      { id: 111, kind: 'number' as const, color: 'yellow' as const, number: 2 as const, copy: 0 as const },
+    ];
+
+    // Yandan gelen Kırmızı 10 (copy 1) ile 46 + 40 + 24 = 110 >= 101 -> yandan çekmeli!
+    const drawAct = chooseOkey101BotAction({
+      seat: 1,
+      phase: 'waiting_draw',
+      hand: handDup,
+      indicator,
+      okeySpec,
+      drawPileCount: 20,
+      leftDiscardTop: r10Copy1,
+      discardPiles: [[r10Copy1], [], [], []],
+      openStatus: ['none', 'none', 'none', 'none'],
+      myOpenStatus: 'none',
+      tableMelds: [],
+      tablePairs: [],
+      highestMeldOpen: null,
+      highestPairOpen: null,
+      turnDrawSource: null,
+      mustUseTileId: null,
+      usedDiscardTile: false,
+      openedThisTurn: false,
+      openingMeetsThreshold: false,
+      config,
+    });
+    expect(drawAct).toEqual({ type: 'draw_from_discard', seat: 1 });
+
+    // Çektikten sonra Kırmızı 10 (copy 1)'i mutlaka içeren bir open_melds üretmeli!
+    const openAct = chooseOkey101BotAction({
+      seat: 1,
+      phase: 'playing',
+      hand: [...handDup, r10Copy1],
+      indicator,
+      okeySpec,
+      drawPileCount: 20,
+      leftDiscardTop: null,
+      discardPiles: [[], [], [], []],
+      openStatus: ['none', 'none', 'none', 'none'],
+      myOpenStatus: 'none',
+      tableMelds: [],
+      tablePairs: [],
+      highestMeldOpen: null,
+      highestPairOpen: null,
+      turnDrawSource: 'discard',
+      mustUseTileId: r10Copy1.id,
+      usedDiscardTile: false,
+      openedThisTurn: false,
+      openingMeetsThreshold: false,
+      config,
+    });
+    expect(openAct.type).toBe('open_melds');
+    if (openAct.type === 'open_melds') {
+      expect(openAct.melds.flat()).toContain(r10Copy1.id);
+    }
+
+    // 2) Baraj altı doğrudan elden bitiş: toplam 12 puan (<101) ama elde 1 taş bırakıp elden bitiyor!
+    const eldenHand = [
+      { id: 201, kind: 'number' as const, color: 'red' as const, number: 1 as const, copy: 0 as const },
+      { id: 202, kind: 'number' as const, color: 'red' as const, number: 2 as const, copy: 0 as const },
+      { id: 203, kind: 'number' as const, color: 'red' as const, number: 3 as const, copy: 0 as const },
+      { id: 204, kind: 'number' as const, color: 'blue' as const, number: 1 as const, copy: 0 as const },
+      { id: 205, kind: 'number' as const, color: 'blue' as const, number: 2 as const, copy: 0 as const },
+      { id: 206, kind: 'number' as const, color: 'blue' as const, number: 3 as const, copy: 0 as const },
+      { id: 207, kind: 'number' as const, color: 'yellow' as const, number: 9 as const, copy: 0 as const },
+    ];
+    const eldenAct = chooseOkey101BotAction({
+      seat: 1,
+      phase: 'playing',
+      hand: eldenHand,
+      indicator,
+      okeySpec,
+      drawPileCount: 20,
+      leftDiscardTop: null,
+      discardPiles: [[], [], [], []],
+      openStatus: ['none', 'none', 'none', 'none'],
+      myOpenStatus: 'none',
+      tableMelds: [],
+      tablePairs: [],
+      highestMeldOpen: null,
+      highestPairOpen: null,
+      turnDrawSource: 'deck',
+      mustUseTileId: null,
+      usedDiscardTile: false,
+      openedThisTurn: false,
+      openingMeetsThreshold: false,
+      config,
+    });
+    expect(eldenAct.type).toBe('open_melds');
+    if (eldenAct.type === 'open_melds') {
+      expect(eldenAct.melds.flat()).toHaveLength(6);
+    }
+  });
 });

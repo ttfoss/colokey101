@@ -49,6 +49,7 @@ export interface TakeoverRequest {
   readonly candidatePlayerId: string;
   readonly candidateDisplayName: string;
   readonly candidatePeerId: string;
+  readonly candidateProviderUrl?: string | null;
   readonly requestedAtMs: number;
   readonly approvedPlayerIds: readonly string[];
   readonly rejectedPlayerIds: readonly string[];
@@ -129,6 +130,7 @@ export type RoomCommand =
       readonly seat: SeatIndex;
       readonly displayName: string;
       readonly peerId: string;
+      readonly providerUrl?: string | null;
     }
   | {
       readonly type: 'vote_takeover';

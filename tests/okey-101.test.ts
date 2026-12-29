@@ -212,8 +212,8 @@ describe('101 Okey Motoru — Dağıtım ve Temel Akış', () => {
     );
   });
 
-  it('standart 101 ayarında 12-13-1 serisini 26 puanla kabul eder, 13-1-2 reddedilir, 13 ile biten seriye 1 işlenir ve işlek sayılır; özel ayarda kapatılabilir', () => {
-    const m1 = [nt('red', 12), nt('red', 13), nt('red', 1)]; // 12+13+1 = 26
+  it('standart 101 ayarında 12-13-1 serisini 39 puanla (sondaki 1 = 14) kabul eder, 13-1-2 reddedilir, 13 ile biten seriye 1 işlenir ve işlek sayılır; özel ayarda kapatılabilir', () => {
+    const m1 = [nt('red', 12), nt('red', 13), nt('red', 1)]; // 12+13+14 = 39
     const m2 = [nt('blue', 10), nt('blue', 11), nt('blue', 12), nt('blue', 13)]; // 46
     const m3 = [nt('yellow', 11), nt('yellow', 12), nt('yellow', 13)]; // 36
     const extra = nt('black', 2);
@@ -231,8 +231,8 @@ describe('101 Okey Motoru — Dağıtım ve Temel Akış', () => {
       ],
     });
     expect(resStd.ok).toBe(true);
-    // 12+13+1=26 + 46 + 36 = 108 >= 101
-    expect(resStd.state.hand.turnOpenedMeldPoints).toBe(108);
+    // 12+13+14=39 + 46 + 36 = 121 >= 101
+    expect(resStd.state.hand.turnOpenedMeldPoints).toBe(121);
     expect(resStd.state.hand.openingMeetsThreshold).toBe(true);
 
     // 13-1-2 daima geçersiz
@@ -2598,6 +2598,100 @@ describe('101 Okey — Yeni Kurallar (Çift İşleme, Okey Çaldırma, Özelleş
       expect(open2.ok).toBe(true);
       expect(open2.state.hand.openingMeetsThreshold).toBe(false);
       expect(canFinishEldenAfterOpening(open2.state, 1)).toBe(true);
+    });
+
+    it('canFinishEldenAfterOpening: okeyi doğru uca yerleştirme (backtracking), okey alıp add_meld ile elden bitme ve kullanılmamış mustUseTileId kontrolü', () => {
+      // 1) Backtracking: Masada Kırmızı 3-4-5 var; elde [Okey (Siyah 5), Kırmızı 7, Mavi 9] kaldı.
+      // Okey 'start'a konursa (2-3-4-5) Kırmızı 7 işlenemez; 'end'e konursa (3-4-5-Okey(6)) Kırmızı 7 işlenir ve elden biter!
+      const redRun = makeTableMeld(1, 0, [
+        nt('red', 3),
+        nt('red', 4),
+        nt('red', 5),
+      ]);
+      const ownSmall = [nt('yellow', 1), nt('yellow', 2), nt('yellow', 3)];
+      const realOkey = nt('black', 5, 0);
+      const stateBacktrack = setupCustomState({
+        currentSeat: 1,
+        openStatus: ['melds', 'none', 'none', 'none'],
+        tableMelds: [redRun],
+        hands: [
+          [nt('black', 1)],
+          [...ownSmall, realOkey, nt('red', 7), nt('blue', 9)],
+          [nt('black', 2)],
+          [nt('black', 3)],
+        ],
+      });
+      const openBt = applyOkey101Action(stateBacktrack, {
+        type: 'open_melds',
+        seat: 1,
+        melds: [ownSmall.map((t) => t.id)],
+      });
+      expect(openBt.ok).toBe(true);
+      expect(openBt.state.hand.openingMeetsThreshold).toBe(false);
+      expect(canFinishEldenAfterOpening(openBt.state, 1)).toBe(true);
+
+      // 2) Masadan okey alıp kalan 2 taşla yeni add_meld açarak elden bitme
+      const meldWithOkey = makeTableMeld(2, 0, [
+        nt('blue', 5),
+        nt('black', 5, 1), // gerçek okey (Blue 6 yerine)
+        nt('blue', 7),
+      ]);
+      const ownSmall2 = [nt('red', 1), nt('red', 2), nt('red', 3)];
+      const stateTakeAndAdd = setupCustomState({
+        currentSeat: 1,
+        openStatus: ['melds', 'none', 'none', 'none'],
+        tableMelds: [meldWithOkey],
+        hands: [
+          [nt('black', 1)],
+          [
+            ...ownSmall2,
+            nt('blue', 6), // okeyi alacak
+            nt('yellow', 10),
+            nt('yellow', 11), // okey ile 10-11-12 add_meld yapacak
+            nt('red', 9), // son bitiş taşı
+          ],
+          [nt('black', 2)],
+          [nt('black', 3)],
+        ],
+      });
+      const openTa = applyOkey101Action(stateTakeAndAdd, {
+        type: 'open_melds',
+        seat: 1,
+        melds: [ownSmall2.map((t) => t.id)],
+      });
+      expect(openTa.ok).toBe(true);
+      expect(openTa.state.hand.openingMeetsThreshold).toBe(false);
+      expect(canFinishEldenAfterOpening(openTa.state, 1)).toBe(true);
+
+      // 3) Yandan alınan taş (mustUseTileId) kullanılmadan elde tek o taş kalmışsa elden bitiş GEÇERSİZ (false)
+      const pickedDiscard = nt('yellow', 13);
+      const ownSmall3 = [nt('red', 1), nt('red', 2), nt('red', 3)];
+      const stateUnusedDiscard = setupCustomState({
+        currentSeat: 1,
+        phase: 'waiting_draw',
+        openStatus: ['none', 'none', 'none', 'none'],
+        discardPiles: [[pickedDiscard], [], [], []],
+        hands: [
+          [nt('black', 1)],
+          [...ownSmall3],
+          [nt('black', 2)],
+          [nt('black', 3)],
+        ],
+      });
+      const drawnDisc = applyOkey101Action(stateUnusedDiscard, {
+        type: 'draw_from_discard',
+        seat: 1,
+      });
+      expect(drawnDisc.ok).toBe(true);
+      const openUnused = applyOkey101Action(drawnDisc.state, {
+        type: 'open_melds',
+        seat: 1,
+        melds: [ownSmall3.map((t) => t.id)],
+      });
+      expect(openUnused.ok).toBe(true);
+      expect(openUnused.state.hand.hands[1]).toHaveLength(1);
+      expect(openUnused.state.hand.usedDiscardTile).toBe(false);
+      expect(canFinishEldenAfterOpening(openUnused.state, 1)).toBe(false);
     });
   });
 });

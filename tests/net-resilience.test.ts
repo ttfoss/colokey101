@@ -1,12 +1,15 @@
 import { IDBFactory } from 'fake-indexeddb';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createStandardRuleConfig } from '../src/config/ruleConfig';
+import { buildMatchRecord } from '../src/match/scoring';
+import { MatchParticipantInput } from '../src/match/types';
 import { chooseOkey101BotAction, extractOkey101BotView } from '../src/ai';
 import {
   DeviceType,
   InMemoryMeshHub,
   RoomNode,
   createReplicatedEnvelope,
+  getRoomUniformCloudProvider,
   validateRoomSnapshotIntegrity,
 } from '../src/net';
 import {
@@ -866,6 +869,244 @@ describe('Madde 21a: Aşama 4 Zorunlu Dayanıklılık, Yürütücü Devri, Oylam
       lateJoiner.node.destroy();
     } finally {
       host.node.destroy();
+    }
+  });
+
+  it('Öncelik 1 güvenlik ve dayanıklılık: enableMatchArchiveSync=false izolasyonu, zincirleme yürütücü düşmesi ve eski state_proposal koruması', async () => {
+    // 1) enableMatchArchiveSync: false iken karşı eş match_sync mesajı gönderse de depo kirlenmez/sızdırmaz
+    const isoHub = new InMemoryMeshHub();
+    const cloudStore = new MemoryMatchStore();
+    const peerStore = new MemoryMatchStore();
+    const cfg = createStandardRuleConfig({ ranked: true });
+    const dummyParticipants: [
+      MatchParticipantInput,
+      MatchParticipantInput,
+      MatchParticipantInput,
+      MatchParticipantInput,
+    ] = [
+      { seat: 0, creditedPlayerId: 'a', creditedDisplayName: 'A', isBot: false, startedAsBot: false, excludeFromStats: false },
+      { seat: 1, creditedPlayerId: 'b', creditedDisplayName: 'B', isBot: false, startedAsBot: false, excludeFromStats: false },
+      { seat: 2, creditedPlayerId: 'c', creditedDisplayName: 'C', isBot: false, startedAsBot: false, excludeFromStats: false },
+      { seat: 3, creditedPlayerId: 'd', creditedDisplayName: 'D', isBot: false, startedAsBot: false, excludeFromStats: false },
+    ];
+    const cloudMatch = buildMatchRecord({
+      matchId: 'cloud-only-1',
+      playedAt: '2026-12-28T10:00:00.000Z',
+      config: cfg,
+      participants: dummyParticipants,
+      totalScores: [-101, 50, 80, 120],
+      hands: [{ handNumber: 1, finishKind: 'normal', winnerSeat: 0, scoresBySeat: [-101, 50, 80, 120], penalties: [] }],
+    });
+    const peerMatch = buildMatchRecord({
+      matchId: 'p2p-foreign-1',
+      playedAt: '2026-12-28T11:00:00.000Z',
+      config: cfg,
+      participants: dummyParticipants,
+      totalScores: [-101, 60, 70, 90],
+      hands: [{ handNumber: 1, finishKind: 'normal', winnerSeat: 0, scoresBySeat: [-101, 60, 70, 90], penalties: [] }],
+    });
+    await cloudStore.saveMatchRecord(cloudMatch);
+    await peerStore.saveMatchRecord(peerMatch);
+
+    const cloudNode = new RoomNode({
+      roomCode: 'ISO001',
+      profile: makeProfile('cloud-u', 'Bulut'),
+      isCreator: true,
+      transport: isoHub.createTransport('ISO001', 0),
+      snapshotStore: new MemoryRoomSnapshotStore(),
+      matchStore: cloudStore,
+      providerUrl: 'https://colokey101-api.velitegin.workers.dev',
+      enableMatchArchiveSync: false,
+      electionGraceMs: 50,
+    });
+    const peerNode = new RoomNode({
+      roomCode: 'ISO001',
+      profile: makeProfile('p2p-u', 'P2P'),
+      isCreator: false,
+      transport: isoHub.createTransport('ISO001', 1),
+      snapshotStore: new MemoryRoomSnapshotStore(),
+      matchStore: peerStore,
+      providerUrl: null,
+      enableMatchArchiveSync: true,
+      electionGraceMs: 50,
+    });
+    try {
+      await cloudNode.start();
+      await peerNode.start();
+      await vi.advanceTimersByTimeAsync(100);
+      // Bulut deposuna yabancı P2P maçı girmemeli ve bulut maçı P2P'ye sızmamalı
+      expect(await cloudStore.getAllMatchIds()).toEqual(['cloud-only-1']);
+      expect(await peerStore.getAllMatchIds()).toEqual(['p2p-foreign-1']);
+
+      // Karışık odada (Bulut + P2P) maç başladığında ranked otomatik false olur
+      await cloudNode.submitCommand({ type: 'set_ready', ready: true });
+      await peerNode.submitCommand({ type: 'set_ready', ready: true });
+      expect(cloudNode.getState()?.match?.config.okey101.ranked).toBe(false);
+    } finally {
+      cloudNode.destroy();
+      peerNode.destroy();
+    }
+
+    // 2) Zincirleme yürütücü düşmesi: A (yürütücü) düşer, B seçimi tamamlamadan düşer -> C kilitlenmeden yürütücü olur!
+    const chainHub = new InMemoryMeshHub();
+    const pA = await createPeerNode({
+      hub: chainHub,
+      roomCode: 'CHAIN1',
+      profile: makeProfile('chain-a', 'A'),
+      deviceType: 'desktop',
+      isCreator: true,
+    });
+    const pB = await createPeerNode({
+      hub: chainHub,
+      roomCode: 'CHAIN1',
+      profile: makeProfile('chain-b', 'B'),
+      deviceType: 'desktop',
+      isCreator: false,
+    });
+    const pC = await createPeerNode({
+      hub: chainHub,
+      roomCode: 'CHAIN1',
+      profile: makeProfile('chain-c', 'C'),
+      deviceType: 'mobile',
+      isCreator: false,
+    });
+    try {
+      // B'nin seçim tamamlanmasını geciktirmek için executor_claim sonrası B'yi hemen düşür
+      chainHub.setMessageInterceptor((_from, _to, msg) => {
+        if (msg.type === 'executor_claim') return false;
+        return true;
+      });
+      pA.node.destroy();
+      // B henüz seçim commit edemeden B de düşüyor!
+      pB.node.destroy();
+      chainHub.setMessageInterceptor(null);
+      await vi.advanceTimersByTimeAsync(150);
+
+      expect(pC.node.isActiveExecutor()).toBe(true);
+      expect(pC.node.getState()?.executorPlayerId).toBe('chain-c');
+    } finally {
+      pC.node.destroy();
+    }
+
+    // 3) Aynı epoch içinde geciken eski state_proposal yerel snapshotStore'u geriye çekmez
+    const staleHub = new InMemoryMeshHub();
+    const sHost = await createPeerNode({
+      hub: staleHub,
+      roomCode: 'STALE1',
+      profile: makeProfile('st-host', 'Host'),
+      deviceType: 'desktop',
+      isCreator: true,
+    });
+    const sGuestStore = new MemoryRoomSnapshotStore();
+    const sGuestTransport = staleHub.createTransport('STALE1', 1);
+    const sGuest = new RoomNode({
+      roomCode: 'STALE1',
+      profile: makeProfile('st-guest', 'Guest'),
+      isCreator: false,
+      deviceType: 'mobile',
+      transport: sGuestTransport,
+      snapshotStore: sGuestStore,
+      matchStore: new MemoryMatchStore(),
+      electionGraceMs: 50,
+    });
+    try {
+      await sGuest.start();
+      await vi.advanceTimersByTimeAsync(50);
+      const oldEnvelope = structuredClone(sGuest.getCommittedEnvelope()!);
+      await sGuest.submitCommand({ type: 'change_seat', targetSeat: 2 });
+      const newerVersion = sGuest.getCommittedEnvelope()!.version;
+      expect(newerVersion).toBeGreaterThan(oldEnvelope.version);
+
+      // Eski sürüm proposal tekrar gelirse yoksayılmalı
+      sGuestTransport._receive(sHost.node.peerId, {
+        type: 'state_proposal',
+        envelope: oldEnvelope,
+      });
+      expect(sGuestStore.load('STALE1')?.version).toBe(newerVersion);
+    } finally {
+      sHost.node.destroy();
+      sGuest.destroy();
+    }
+
+    // 4) Koltuk devralmada providerUrl doğru aktarılır (P2P devralınca oda artık tek bulut sayılmaz)
+    const tkHub = new InMemoryMeshHub();
+    const cloudA = new RoomNode({
+      roomCode: 'TKPRV1',
+      profile: makeProfile('c-a', 'BulutA'),
+      isCreator: true,
+      deviceType: 'desktop',
+      transport: tkHub.createTransport('TKPRV1', 0),
+      snapshotStore: new MemoryRoomSnapshotStore(),
+      matchStore: new MemoryMatchStore(),
+      providerUrl: 'https://colokey101-api.velitegin.workers.dev',
+      enableMatchArchiveSync: false,
+      electionGraceMs: 50,
+    });
+    const cloudB = new RoomNode({
+      roomCode: 'TKPRV1',
+      profile: makeProfile('c-b', 'BulutB'),
+      isCreator: false,
+      deviceType: 'desktop',
+      transport: tkHub.createTransport('TKPRV1', 1),
+      snapshotStore: new MemoryRoomSnapshotStore(),
+      matchStore: new MemoryMatchStore(),
+      providerUrl: 'https://colokey101-api.velitegin.workers.dev',
+      enableMatchArchiveSync: false,
+      electionGraceMs: 50,
+    });
+    try {
+      await cloudA.start();
+      await cloudB.start();
+      await vi.advanceTimersByTimeAsync(30);
+      await cloudA.submitCommand({ type: 'set_ready', ready: true });
+      await cloudB.submitCommand({ type: 'set_ready', ready: true });
+      expect(getRoomUniformCloudProvider(cloudA.getState()!)).toBe(
+        'https://colokey101-api.velitegin.workers.dev',
+      );
+
+      // cloudB kopar, yerine P2P misafir (providerUrl: null) devralır
+      cloudB.destroy();
+      await vi.advanceTimersByTimeAsync(50);
+
+      const p2pNew = new RoomNode({
+        roomCode: 'TKPRV1',
+        profile: makeProfile('p2p-new', 'P2PMisafir'),
+        isCreator: false,
+        deviceType: 'mobile',
+        transport: tkHub.createTransport('TKPRV1', 2),
+        snapshotStore: new MemoryRoomSnapshotStore(),
+        matchStore: new MemoryMatchStore(),
+        providerUrl: null,
+        enableMatchArchiveSync: false,
+        electionGraceMs: 50,
+      });
+      await p2pNew.start();
+      await vi.advanceTimersByTimeAsync(30);
+
+      await p2pNew.submitCommand({
+        type: 'request_takeover',
+        seat: 1,
+        displayName: 'P2PMisafir',
+        peerId: p2pNew.peerId,
+        providerUrl: null,
+      });
+      const reqId = cloudA.getState()!.takeoverRequests[0]!.requestId;
+      await cloudA.submitCommand({
+        type: 'vote_takeover',
+        requestId: reqId,
+        approve: true,
+      });
+      await p2pNew.submitCommand({
+        type: 'complete_takeover',
+        requestId: reqId,
+        creditMode: 'take_score',
+      });
+
+      expect(cloudA.getState()!.seats[1].providerUrl).toBeNull();
+      expect(getRoomUniformCloudProvider(cloudA.getState()!)).toBeNull();
+      p2pNew.destroy();
+    } finally {
+      cloudA.destroy();
     }
   });
 });

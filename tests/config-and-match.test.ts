@@ -212,5 +212,83 @@ describe('Maç Sonucu ve Net Puan Hesaplaması (Karar #26 & #27)', () => {
     // 2) recordHash silinse bile el toplamı ile oyuncu toplamı uyuşmazsa reddedilir!
     const { recordHash: _stripped, ...withoutHash } = tamperedHash;
     expect(verifyMatchRecordIntegrity(withoutHash).ok).toBe(false);
+
+    // 3) requireHands / requireHash ile boş el listesi veya eksik hash reddedilir
+    const emptyHandsRec = buildMatchRecord({
+      matchId: 'm-empty-hands',
+      playedAt: '2026-12-28T01:00:00.000Z',
+      config: cfg,
+      participants: makeParticipants(false),
+      totalScores: [-101, 150, 200, 250],
+      hands: [],
+    });
+    expect(
+      verifyMatchRecordIntegrity(emptyHandsRec, {
+        requireHands: true,
+        requireHash: true,
+      }).ok,
+    ).toBe(false);
+
+    // 4) Eşli kayıtta sınır dışı koltuk indeksi fırlatmadan reddedilir ve oyuncu isWinner tutarlılığı kontrol edilir
+    const pairedRec = buildMatchRecord({
+      matchId: 'm-paired-check',
+      playedAt: '2026-12-28T01:00:00.000Z',
+      config: createStandardRuleConfig({ paired: true }),
+      participants: makeParticipants(false),
+      totalScores: [-101, 200, 0, 100],
+      hands: [
+        {
+          handNumber: 1,
+          finishKind: 'normal',
+          winnerSeat: 0,
+          scoresBySeat: [-101, 200, 0, 100],
+          penalties: [],
+        },
+      ],
+    });
+    const badTeamSeats = {
+      ...pairedRec,
+      recordHash: undefined,
+      teams: [
+        { ...pairedRec.teams![0], seats: [0, 99] },
+        pairedRec.teams![1],
+      ],
+    };
+    expect(verifyMatchRecordIntegrity(badTeamSeats).ok).toBe(false);
+
+    const mismatchedPlayerWin = {
+      ...pairedRec,
+      recordHash: undefined,
+      players: [
+        { ...pairedRec.players[0], isWinner: false },
+        pairedRec.players[1],
+        pairedRec.players[2],
+        pairedRec.players[3],
+      ],
+    };
+    expect(verifyMatchRecordIntegrity(mismatchedPlayerWin).ok).toBe(false);
+  });
+
+  it('parseRuleConfig sınır dışı veya yanlış tipteki alanları reddeder', () => {
+    expect(() =>
+      parseRuleConfig(
+        JSON.stringify({ mode: '101', okey101: { totalHands: 0 } }),
+      ),
+    ).toThrow();
+    expect(() =>
+      parseRuleConfig(
+        JSON.stringify({ mode: '101', okey101: { handSize: 30 } }),
+      ),
+    ).toThrow();
+    expect(() =>
+      parseRuleConfig(
+        JSON.stringify({ mode: '101', okey101: { winScore: 100 } }),
+      ),
+    ).toThrow();
+    expect(() =>
+      parseRuleConfig(
+        JSON.stringify({ mode: '101', okey101: { katlamali: 'evet' } }),
+      ),
+    ).toThrow();
   });
 });

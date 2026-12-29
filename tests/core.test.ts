@@ -85,7 +85,7 @@ describe('Ortak Taş Mantığı (core)', () => {
   describe('Seri (Run) ve Grup (Set) doğrulama', () => {
     const okeySpec: OkeySpec = { color: 'yellow', number: 5 };
 
-    it('12-13-1 allowWrap12131 açıkken geçerli, kapalıyken geçersizdir', () => {
+    it('12-13-1 allowWrap12131 açıkken geçerli ve 39 puan (sondaki 1 = 14), kapalıyken geçersizdir', () => {
       const tiles: Tile[] = [
         numTile('red', 12),
         numTile('red', 13),
@@ -93,6 +93,58 @@ describe('Ortak Taş Mantığı (core)', () => {
       ];
       const wrapOnRes = validateRun(tiles, okeySpec, { allowWrap12131: true });
       expect(wrapOnRes.valid).toBe(true);
+      if (wrapOnRes.valid) {
+        expect(wrapOnRes.points).toBe(39);
+      }
+
+      // 10-11-12-13-1 = 10 + 11 + 12 + 13 + 14 = 60
+      const longWrap = validateRun(
+        [
+          numTile('blue', 10),
+          numTile('blue', 11),
+          numTile('blue', 12),
+          numTile('blue', 13),
+          numTile('blue', 1),
+        ],
+        okeySpec,
+        { allowWrap12131: true },
+      );
+      expect(longWrap.valid).toBe(true);
+      if (longWrap.valid) {
+        expect(longWrap.points).toBe(60);
+      }
+
+      // 1-2-3 normal seride baştaki 1 yine 1 puan sayılır
+      const lowRun = validateRun(
+        [numTile('red', 1), numTile('red', 2), numTile('red', 3)],
+        okeySpec,
+        { allowWrap12131: true },
+      );
+      expect(lowRun.valid).toBe(true);
+      if (lowRun.valid) {
+        expect(lowRun.points).toBe(6);
+      }
+
+      // Sıralı doğrulamada [12, 13, Okey] = 12-13-1 (39), [Okey, 12, 13] = 11-12-13 (36)
+      const okey = numTile('yellow', 5, 0);
+      const wrapWithOkey = validateRun(
+        [numTile('red', 12), numTile('red', 13), okey],
+        okeySpec,
+        { allowWrap12131: true, ordered: true },
+      );
+      expect(wrapWithOkey.valid).toBe(true);
+      if (wrapWithOkey.valid) {
+        expect(wrapWithOkey.points).toBe(39);
+      }
+      const noWrapWithOkey = validateRun(
+        [okey, numTile('red', 12), numTile('red', 13)],
+        okeySpec,
+        { allowWrap12131: true, ordered: true },
+      );
+      expect(noWrapWithOkey.valid).toBe(true);
+      if (noWrapWithOkey.valid) {
+        expect(noWrapWithOkey.points).toBe(36);
+      }
 
       const wrapOffRes = validateRun(tiles, okeySpec, { allowWrap12131: false });
       expect(wrapOffRes.valid).toBe(false);

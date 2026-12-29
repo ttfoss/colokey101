@@ -237,7 +237,12 @@ export function validateRun(
       : matchUnorderedRun(normals, okeys, targetColor, seq);
     if (!slots) continue;
 
-    const points = slots.reduce((sum, s) => sum + s.effectiveNumber, 0);
+    // 12-13-1 (ve 10-11-12-13-1 vb.) döngüsel serilerinde 13'ten sonra sonda gelen 1 taşı 14 puan sayılır.
+    const points = slots.reduce(
+      (sum, s, idx) =>
+        sum + (idx > 0 && s.effectiveNumber === 1 ? 14 : s.effectiveNumber),
+      0,
+    );
     if (points > bestPoints) {
       bestPoints = points;
       bestSlots = slots;

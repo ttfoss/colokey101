@@ -10,8 +10,8 @@ src/
 │   └── okey-101/    # 101 Okey durum makinesi, açış/katlamalı, işleme, okey alma, ceza, puanlama
 ├── ai/              # 101 Okey için kurallara uyan bot stratejisi (1-2 sn gecikme UI/yürütücü katmanında)
 ├── stats/           # (Aşama 5) Ortalama puan (fewer is better) bireysel/takım sıralaması, karşılaşma ve puan serisi motoru
-├── ui/              # Theme (sabit renkler), sabit 1280x720 sahne, taş bileşeni, gerçek masa yerleşimi, per paneli, ıstaka ("Diz"), geri tuşu koruması, ayar ve sıralama ekranları
-├── net/             # (Aşama 4) PeerJS tam eşler arası ağ, arka plan yürütücüsü + devir, sürüm+özet kopyalama, mola/oylama/koltuk devralma, sertleştirilmiş P2P maç sync
+├── ui/              # Theme (sabit renkler), sabit 1280x720 sahne, taş bileşeni, gerçek masa yerleşimi (gameApp), per paneli/oylamalar (meldPanelView), oyun modalları (gameModals), auth/profil modalları (authProfileModals), ıstaka ("Diz"), geri tuşu koruması, ayar ve sıralama ekranları
+├── net/             # (Aşama 4) PeerJS tam eşler arası ağ, arka plan yürütücüsü + devir (roomNode), saf oda komut indirgeyicisi (roomStateReducer), sürüm+özet kopyalama, mola/oylama/koltuk devralma, sertleştirilmiş P2P maç sync
 └── storage/         # (Aşama 4-5) Yerel sürüm+özet durum yedeği, profil, özel ayarlar ve SHA-256 doğrulamalı IndexedDB MatchRecord deposu
 ```
 

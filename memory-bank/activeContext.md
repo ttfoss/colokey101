@@ -12,8 +12,33 @@
   - `P2P Oyna` serbest/sıralamasızdır (sıralama ve bulut eşitleme yalnızca bulut hesaplarında aktiftir); aynı odada çakışan P2P adları `Ad-3b2x` biçiminde ayrılır.
   - Her bulut sağlayıcı cihazda kendi izole `IndexedDB` deposunu (`okey_101_cloud_<hash>`) kullanır; bulut + P2P veya farklı sağlayıcıların karıştığı odalar otomatik sıralamasız (`Isınma`) oynanır.
 - **Worker (`worker/`):** Artımlı `since` eşitleme (`WHERE created_at >= ?`) eklendi; `PBKDF2-SHA256`, `HMAC-SHA256`, şifre değiştirme, yönetici sıfırlama ve `verifyMatchRecordIntegrity` doğrulaması aktif.
-- **Açık Kaynak & Belgeleme:** `LICENSE` (**GNU GPLv3**) ve `@sematurkoz` + `@velitegin` (`ttfoss`) atıflı [README.md](file:///home/velitegin/.antigravity/README.md) eklendi; eski Fedora notu `~/fedora-notlari.md` olarak korundu.
-- **Doğrulama:** **11 test dosyasında 97 test yeşil**, `tsc --noEmit` (worker dahil) ve `vite build` hatasız.
+- **Açık Kaynak & Belgeleme:** `LICENSE` (**GNU GPLv3**) ve `@sematurkoz` + `@velitegin` (`ttfoss`) atıflı `README.md` eklendi; eski Fedora notu `~/fedora-notlari.md` olarak korundu.
+- **Doğrulama:** **11 test dosyasında 108 test yeşil**, `tsc --noEmit` (worker dahil) ve `vite build` hatasız.
+
+## Öncelik 1 Güvenlik, Ağ & Bulut Sertleştirmesi
+- **XSS Koruması (`src/ui/html.ts`, `gameApp.ts`, `lobbyView.ts`, `settingsModal.ts`, `statsModal.ts`, `youtubePopup.ts`):** Ortak `escapeHtml` yardımcısı eklendi; oyuncu/oda/şablon/yayın sahibi adları tüm `innerHTML` şablonlarında kaçışlandı.
+- **Maç Bütünlüğü & Kural Doğrulama (`src/match/scoring.ts`, `src/config/ruleConfig.ts`, `worker/src/index.ts`):** `verifyMatchRecordIntegrity` içine `requireHands`/`requireHash` seçenekleri, eşli takım koltuk sınır/çakışma ve `isWinner` tutarlılığı eklendi (Worker `hands: []` ve hash'siz sahte kayıtları reddeder); `parseRuleConfig` tip ve aralık doğrulamasıyla sertleştirildi; `/api/auth/register` `UNIQUE` yarışında 409 döner; `worker/reset-password.sh` güvenli JSON kodlamasına geçirildi.
+- **RoomNode, PeerJS & Bulut Sync (`src/net/roomNode.ts`, `src/net/types.ts`, `src/net/peerJsTransport.ts`, `src/storage/cloudSync.ts`, `worker/schema.sql`, `src/ui/gameApp.ts`):**
+  - `enableMatchArchiveSync: false` iken gelen `match_sync_*` mesajları engellenerek sağlayıcı izolasyonu kapatıldı.
+  - Zincirleme yürütücü düşmesinde eksik yürütücü algılanarak oda kilitlenmesi giderildi; aynı epoch içinde geciken eski `state_proposal` mesajlarının yerel `snapshotStore`'u ezmesi engellendi.
+  - Koltuk devralma (`request_takeover`/`vote_takeover`/`complete_takeover`) `providerUrl` bilgisini taşır; karışık odalarda başlayan maç `ranked: false` olarak başlar; `vote_bot_continue` sonrası `hand_over`/`mola` hazır durumları otomatik ilerler.
+  - Çok oyunculu maç bitiminde `onMatchRecordSaved` olayıyla IndexedDB yazması tamamlandıktan sonra bulut yükleme/sync tetiklenir; Worker `since` imleci sorgudan önce (2 sn güvenlik örtüşmesiyle) alınır, `matches(created_at)` indeksi ve `rejectedIds` takibi eklendi; PeerJS slot taraması 4 kişilik odada `< 3` eş koşuluna çekildi.
+
+## Öncelik 2 Oyun Motoru & Bot AI İyileştirmeleri
+- **Elden Bitiş Kontrolü (`src/modes/okey-101/engine.ts`):** `canFinishEldenAfterOpening` sınırlı geri izleme (backtracking DFS + durum tekilleştirme) ile yenilendi; gerçek okeyin her iki seri ucuna (`'end'`/`'start'`) yerleştirilmesini, masadan okey aldıktan sonra veya elde kalanlarla `add_meld`/`add_pairs`/`layoff_pair_to_pairs_player` yapılmasını ve yandan alınan taş (`mustUseTileId`) zorunluluğunu eksiksiz doğrular.
+- **Bot AI (`src/ai/okey101Bot.ts`):**
+  - `generateCandidateMelds` artık aynı renk+sayıdaki ikinci kopya taşları (`requiredTileId` öncelikli) hem seride hem grupta değerlendirir; `findBestMeldCombination` `requiredTileId` içeren adayları havuz kesmesinde korur ve baraj altı doğrudan elden bitişleri (`eldenMelds` / 1 taş bırakan çiftler) yakalar.
+  - `estimateDiscardPenaltyRisk` sabit `×10` yerine dinamik `meldMult`/`pairMult` kullanır ve zaten açmış (`melds`/`pairs`) sıradaki oyuncunun `add_meld`/`add_pairs`/`layoff_pair_to_pairs_player` ceza riskini de hesaba katar; açmış bot son taşı gerçek okeyle işleyip bitirebiliyorsa yerden okey alabilir.
+
+## Öncelik 3 Mimari Modülerleştirme
+- **Saf Oda İndirgeyicisi (`src/net/roomStateReducer.ts`):** `RoomNode` içindeki tüm yan etkisiz oda komut geçişleri (`applyRoomCommandPure`) ve yardımcı fonksiyonlar ayrı modüle taşındı (`roomNode.ts` ~1.155 satır kısaldı, mevcut tüm dışa aktarımlar korundu).
+- **UI Modüler Ayrımı (`src/ui/authProfileModals.ts`, `src/ui/gameModals.ts`, `src/ui/meldPanelView.ts`):** `gameApp.ts` içindeki kimlik doğrulama/profil pencereleri, "Aç"/el sonu/puan tablosu/çıkış onayı pencereleri ile per paneli/oylamalar/duraklatma şeridi bağımsız tip-güvenli bileşenlere ayrıldı (`gameApp.ts` ~1.365 satır kısaldı).
+
+## Öncelik 4 Worker Oturum Süresi, PWA Offline Güvenliği & Sıralama Kontrolleri
+- **Worker Oturum Süresi & Yenileme (`worker/src/index.ts`, `src/storage/cloudSync.ts`, `src/ui/gameApp.ts`):** Oturum token'larına 90 günlük `exp` süresi eklendi; 30 günden az kalan veya eski (`exp`'siz) token'lar `/api/auth/me` ve `/api/matches/sync` yanıtlarında `refreshedToken` ile sessizce yenilenir, süresi dolanlar 401 ile reddedilir.
+- **PWA Service Worker (`public/sw.js`):** `CACHE_NAME` `colokey101-v2`'ye çıkarıldı; hem navigasyon hem statik dosya isteklerinde ağ+önbellek birlikte başarısız olursa `undefined` yerine geçerli `503` çevrimdışı yanıtı döner.
+- **Sıralama & Grafik Seçenekleri (`src/ui/statsModal.ts`):** Genel sıralamaya `Tümü / Eşsiz / Eşli` filtresi ve `Ortalama / Toplam / Galibiyet %` sıralama çubuğu, Takım sekmesine sıralama çubuğu ve Grafik sekmesine `Ortalama / Toplam` ölçüt geçişi eklendi.
+- **`12-13-1` Döngüsel Seri Puanı (`src/core/melds.ts`):** `12-13-1` (ve `10-11-12-13-1` gibi) serilerde `13`'ten sonra sonda gelen `1` taşı artık `14` puan sayılır (`12-13-1 = 39`, `10-11-12-13-1 = 60`); baştaki `1` (`1-2-3`), elde kalan `1` ve işlek `1` cezası `1` puan olarak korundu.
 
 ## Ağ / PeerJS Sertleştirmesi & Opsiyonel Cloudflare TURN
 - **PeerJS Taşıyıcısı (`src/net/peerJsTransport.ts`):**
@@ -45,7 +70,7 @@
   - Proje **`colokey101`** olarak adlandırıldı (`package.json`, `index.html`, lobi ve PWA manifesti).
   - Otomatik `"Sıralama dışı"` kavramı kaldırıldı; maç öncesi elle seçilen **`Kapışma`** (sıralamaya dahil, varsayılan `ranked: true`) ve **`Isınma`** (sıralamasız, `ranked: false`) modları eklendi. Çevrimdışı tek kişilikte de serbestçe seçilebilir, tüm ayarlar (`Kapışma`/`Isınma` dahil) yerelde hatırlanır ve 1v3 bot maçından çıkıldığında maç doğrudan iptal olur (firar cezası yok).
   - Ana lobi ve açılan tüm alt pencereler (`Ayarlar`, `Sıralama`, `Profil & Yedek`, `Aç`, `Puan Tablosu`, `El/Maç Sonu`, `Çıkış Onayı`) sabit `1280×720` sahneye yakın tek ortak `1240×688` çerçeve boyutunda ve 5 sütunlu kaydırmasız ayar ızgarasıyla birleştirildi.
-  - Sabit kimlikli 3 bot karakteri ([bots.ts](file:///home/velitegin/.antigravity/src/config/bots.ts)) eklendi: **`Polat Perimdar`**, **`Joker Ziya`**, **`Gösterge Necmi`**. `Kapışma` maçlarında gerçek karakterler olarak sıralamaya katılırlar.
+  - Sabit kimlikli 3 bot karakteri (`src/config/bots.ts`) eklendi: **`Polat Perimdar`**, **`Joker Ziya`**, **`Gösterge Necmi`**. `Kapışma` maçlarında gerçek karakterler olarak sıralamaya katılırlar.
 - **P2P Kayıt Bütünlük Sertleştirmesi (`src/core/hash.ts`, `src/match/scoring.ts`, `src/storage/matchStore.ts`, `src/net/matchSync.ts`, `src/net/roomNode.ts`):**
   - Her `MatchRecord` bitişte SHA-256 `recordHash` ile mühürlenir; `verifyMatchRecordIntegrity` hem SHA-256 özetini hem el-toplam / ceza-toplam / takım-toplam / kazanan tutarlılığını doğrular.
   - P2P eşitleme yalnızca eklemeli (union-only) + in-flight tekilleştirmelidir; yerelde sağlam kayıt asla ezilmez, bozuk kayıt varsa sağlam eşten otomatik onarılır (self-heal). Maç sonu hamlesinde yürütücü düşse bile devralan yürütücü son `finalMatchRecord` kaydını güvenceye alır.
